@@ -123,6 +123,9 @@ class OverlayWindowController {
     }
 
     private var overlayView: OverlayView?
+    #if FULINSHOT_BENCH
+    var benchView: OverlayView? { overlayView }
+    #endif
     private var rootView: ScreenshotOverlayRootView?
     private var overlayWindow: OverlayWindow?
     private var shareDelegate: SharePickerDelegate?

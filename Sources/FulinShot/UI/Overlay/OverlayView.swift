@@ -2511,6 +2511,9 @@ class OverlayView: NSView {
     }
 
     /// Toggle the presets popover (aspect ratios + common resolutions) from `anchor`.
+    #if FULINSHOT_BENCH
+    func benchShowResolutionPresets(from anchor: NSView) { showResolutionPresets(from: anchor) }
+    #endif
     private func showResolutionPresets(from anchor: NSView) {
         // Clicking the button while the popover is open should close it.
         if PopoverHelper.toggleClosedIfOpen() { return }

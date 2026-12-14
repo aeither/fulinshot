@@ -19,14 +19,17 @@ VERSION="$(cat VERSION)"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 CONFIG="${CONFIG:-release}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-FulinShot Local Signing}"
-OUT="$ROOT/build"
+OUT="${OUT:-$ROOT/build}"
+ENTITLEMENTS="${ENTITLEMENTS:-Resources/FulinShot.entitlements}"
+# Extra swiftc flags, e.g. SWIFT_FLAGS="-Xswiftc -DFULINSHOT_BENCH" (see scripts/bench/run.sh)
+SWIFT_FLAGS="${SWIFT_FLAGS:-}"
 APP="$OUT/$APP_NAME.app"
 XPC="$APP/Contents/XPCServices/fulinshotOCR.xpc"
 
 echo "▸ swift build ($CONFIG)"
-swift build -c "$CONFIG" --product FulinShot
-swift build -c "$CONFIG" --product OCRService
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+swift build -c "$CONFIG" $SWIFT_FLAGS --product FulinShot
+swift build -c "$CONFIG" $SWIFT_FLAGS --product OCRService
+BIN="$(swift build -c "$CONFIG" $SWIFT_FLAGS --show-bin-path)"
 
 echo "▸ assembling $APP"
 rm -rf "$APP"
@@ -82,7 +85,7 @@ else
 fi
 codesign --force --options runtime --sign "$ID" "$XPC"
 codesign --force --options runtime --sign "$ID" \
-  --entitlements Resources/FulinShot.entitlements "$APP"
+  --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "✓ built $APP ($VERSION, $BUILD_NUMBER)"
 

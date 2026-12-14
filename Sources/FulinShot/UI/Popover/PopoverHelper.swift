@@ -107,6 +107,10 @@ enum PopoverHelper {
         return false
     }
 
+    #if FULINSHOT_BENCH
+    static var benchPopoverWindow: NSWindow? { activePopover?.contentViewController?.view.window }
+    #endif
+
     static var isVisible: Bool { activePopover?.isShown == true }
 
     /// Repaint an open popover after the HUD appearance changes.

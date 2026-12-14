@@ -370,6 +370,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.pendingOpenURLs.removeAll()
             self.handleOpenURLs(urls)
         }
+        #if FULINSHOT_BENCH
+        Bench.launchFinished()
+        #endif
     }
 
     private func showOnboarding() {
@@ -476,6 +479,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// dispatch hop). Lets the trace include runloop wake-up delay that
     /// happens BEFORE startCapture runs.
     var pendingCaptureEntryTime: CFAbsoluteTime?
+
+    #if FULINSHOT_BENCH
+    func benchDismissAll() { dismissOverlays() }
+    #endif
 
     private func makeCaptureTimingTrace() -> CaptureTimingTrace? {
         let start = pendingCaptureEntryTime ?? CFAbsoluteTimeGetCurrent()
@@ -1611,6 +1618,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard markInteractive else { return }
         captureTimingTrace?.mark("overlays installed and shown — INTERACTIVE")
+        #if FULINSHOT_BENCH
+        if let first = controllers.first { Bench.overlayInteractive(controller: first) }
+        #endif
         // Beacon: schedule periodic main-runloop marks so we can see if the
         // runloop is alive between INTERACTIVE and the first user event.
         // Fires every 50ms for 3 seconds, then auto-cancels.
@@ -2502,6 +2512,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let action = url.host else { return }
         switch action {
         case "capture":             captureScreen()
+        #if FULINSHOT_BENCH
+        case "bench":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let runs = Int(items.first(where: { $0.name == "runs" })?.value ?? "") ?? 12
+            let quit = items.first(where: { $0.name == "quit" })?.value == "1"
+            Bench.run(runs: runs, quit: quit) { [weak self] in self?.beginCaptureArea(fromMenu: false) }
+        #endif
         case "capture-fullscreen":  captureFullScreen()
         case "quick-capture":       quickCapture()
         case "ocr":                 captureOCR()
@@ -2579,6 +2596,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
     }
 
     func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?) {
+        #if FULINSHOT_BENCH
+        if Bench.isRunning { Bench.overlayConfirmed(); return }  // no history/thumbnail pollution
+        #endif
         captureTimingTrace?.mark("overlayDidConfirm entered image=\(capturedImage != nil)")
         dismissOverlays()
         captureTimingTrace?.mark("overlayDidConfirm after dismissOverlays")
