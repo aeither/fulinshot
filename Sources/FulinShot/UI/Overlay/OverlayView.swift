@@ -2518,7 +2518,7 @@ class OverlayView: NSView {
         // Clicking the button while the popover is open should close it.
         if PopoverHelper.toggleClosedIfOpen() { return }
         let activePreset = activePreSelectionPreset
-        let view = ResolutionPresetsView()
+        let view = ResolutionPresetsView.reusable()
 
         let customLocked = lockedAspectIsCustom
         var ratioRows = ResolutionPresetCatalog.ratios.map { preset -> ResolutionPresetsView.Row in
@@ -2764,7 +2764,7 @@ class OverlayView: NSView {
         if PopoverHelper.toggleClosedIfOpen() { return }
 
         let activePreset = activePreSelectionPreset
-        let view = ResolutionPresetsView()
+        let view = ResolutionPresetsView.reusable()
         view.showsKeepRatioToggle = true
         view.showsUnitSelector = false
         view.ratioRows = ResolutionPresetCatalog.ratios.map { preset in

@@ -10,8 +10,17 @@ UserDefaults.standard.set(false, forKey: "NSViewUsesAutomaticLayerBackingStores"
 
 // main.swift runs on the main thread.
 MainActor.assumeIsolated {
+    #if FULINSHOT_BENCH
+    Bench.lm("main_entry")
+    #endif
     let app = NSApplication.shared
+    #if FULINSHOT_BENCH
+    Bench.lm("NSApplication_shared")
+    #endif
     let delegate = AppDelegate()
+    #if FULINSHOT_BENCH
+    Bench.lm("AppDelegate_init")
+    #endif
     app.delegate = delegate
     app.run()
 }

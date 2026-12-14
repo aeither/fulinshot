@@ -143,6 +143,9 @@ private final class CaptureTimingTrace: @unchecked Sendable {
         entries.append(entry)
         lastTime = now
         lock.unlock()
+        #if FULINSHOT_BENCH
+        Bench.traceMark(label, elapsed: entry.elapsed)
+        #endif
         os_log("%{public}.1fms (+%{public}.1f) [%{public}@] %{public}@",
                log: timingLog, type: .info,
                entry.elapsed * 1000, entry.delta * 1000, entry.thread, label)
@@ -260,6 +263,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Clear image-effect state written by a pre-June-2026 build, which
         // otherwise leaves Vivid silently applied to every capture (#345).
+        #if FULINSHOT_BENCH
+        Bench.lm("didFinish_begin")
+        #endif
         EffectsMigration.runIfNeeded()
         MicrophoneDeviceSelection.repairLegacyPreference()
 
@@ -284,6 +290,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // applicationWillTerminate also fires — giving us two diagnostic
         // traces to distinguish Jetsam kills from normal termination.
         setupSignalHandlers()
+        #if FULINSHOT_BENCH
+        Bench.lm("signal_handlers")
+        #endif
 
         // Load the accurate OCR model now: a cold compile takes up to a minute
         // on macOS 27 and would otherwise land on the first real OCR request.
@@ -293,6 +302,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Offer to move to /Applications if running from a DMG or translocated path
         promptToMoveToApplicationsIfNeeded()
+        #if FULINSHOT_BENCH
+        Bench.lm("promptToMove")
+        #endif
 
         migrateFilenameTemplateIfNeeded()
 
@@ -300,15 +312,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // legacy clipboard PNGs, share-sheet scratch). Runs off the main
         // thread so it can't delay launch.
         LaunchCleanup.runAll()
+        #if FULINSHOT_BENCH
+        Bench.lm("LaunchCleanup")
+        #endif
 
         // Force-init the history singleton so its launch-time orphan
         // prune runs even if the user doesn't take a screenshot this
         // session. Without this, the prune only fires the first time
         // something references ScreenshotHistory.shared.
         _ = ScreenshotHistory.shared
+        #if FULINSHOT_BENCH
+        Bench.lm("ScreenshotHistory")
+        #endif
 
         setupMainMenu()
         setupStatusBar()
+        #if FULINSHOT_BENCH
+        Bench.lm("mainMenu+statusBar")
+        #endif
         DistributedNotificationCenter.default().addObserver(
             self,
             selector: #selector(keyboardInputSourceDidChange),
@@ -318,6 +339,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             setMenuBarIconVisible(false)
         }
         registerHotkey()
+        #if FULINSHOT_BENCH
+        Bench.lm("registerHotkey")
+        #endif
+        // Build the popover window and the Adjust picker once the launch burst is over, so the
+        // first popover a user opens is as fast as the hundredth.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            PopoverHelper.prewarm()
+            EffectsPickerView.prewarm()
+        }
+        // Render the Adjust popover's preset swatches now, off the main thread, so the first open is instant.
+        DispatchQueue.global(qos: .utility).async { ImageEffects.prewarmPresetSwatches(size: 52) }
         // Load the capture sound ahead of the first capture, off the main thread.
         CaptureSound.shared.warmUp()
 
@@ -400,12 +432,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func prewarmCapturePath() {
         // Warm the SCShareableContent cache (cheap, async).
+        #if FULINSHOT_BENCH
+        Bench.lm("prewarm_begin")
+        #endif
         ScreenCaptureManager.prewarm()
+        #if FULINSHOT_BENCH
+        Bench.lm("SCK_prewarm")
+        #endif
         // Build (or rebuild) the per-screen overlay controller pool. Each
         // controller owns a permanent NSPanel; on hotkey we reuse it rather
         // than creating fresh. This is what keeps captures fast — WindowServer
         // caches composition state per-window, and reused windows stay hot.
         rebuildOverlayPool()
+        #if FULINSHOT_BENCH
+        Bench.lm("overlay_pool")
+        #endif
     }
 
     private func markScreenCaptureReady() {
@@ -729,9 +770,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Status Bar
 
     private func setupStatusBar() {
+        #if FULINSHOT_BENCH
+        Bench.lm("sb_begin")
+        #endif
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        #if FULINSHOT_BENCH
+        Bench.lm("sb_item")
+        #endif
         applyNormalStatusBarIcon()
+        #if FULINSHOT_BENCH
+        Bench.lm("sb_icon")
+        #endif
         rebuildStatusBarMenu()
+        #if FULINSHOT_BENCH
+        Bench.lm("sb_menu")
+        #endif
         // Lets "Follow System" toolbars repaint when macOS switches light/dark.
         if hudAppearanceObserver == nil {
             hudAppearanceObserver = HUDSystemAppearanceObserver(application: NSApp)
@@ -2517,6 +2570,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let runs = Int(items.first(where: { $0.name == "runs" })?.value ?? "") ?? 12
             let quit = items.first(where: { $0.name == "quit" })?.value == "1"
+            Bench.popStress = items.first(where: { $0.name == "popstress" })?.value == "1"
             Bench.run(runs: runs, quit: quit) { [weak self] in self?.beginCaptureArea(fromMenu: false) }
         #endif
         case "capture-fullscreen":  captureFullScreen()

@@ -83,9 +83,7 @@ class EmojiPickerView: NSView, NSSearchFieldDelegate {
         grid.scroll(.zero)
         grid.needsDisplay = true
         needsDisplay = true
-        if let popover = window?.value(forKey: "_popover") as? NSPopover {
-            popover.contentSize = frame.size
-        }
+        PopoverHelper.resizeActive(to: frame.size)
     }
 
     private func select(_ emoji: String) {

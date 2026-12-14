@@ -30,7 +30,7 @@ for i in $(seq 1 "$COLD"); do
 done
 # Warm run: N captures in one process (run1 = first capture after launch = cold capture).
 open -n -a "$APP"; sleep 3
-open -a "$APP" "fulinshot://bench?runs=$RUNS&quit=1"
+open -a "$APP" "fulinshot://bench?runs=$RUNS&quit=1${BENCH_QUERY:+&$BENCH_QUERY}"
 for _ in $(seq 1 240); do grep -q "bench.done" "$LOG" 2>/dev/null && break; sleep 1; done
 cp "$LOG" "$OUTDIR/$LABEL.log"
 python3 "$ROOT/scripts/bench/summarize.py" "$OUTDIR/$LABEL.log"

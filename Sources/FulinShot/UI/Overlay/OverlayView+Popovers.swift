@@ -432,7 +432,7 @@ extension OverlayView {
 
     func showEffectsPopover(anchorView: NSView? = nil, anchorRect: NSRect = .zero) {
         if PopoverHelper.toggleClosedIfOpen() { return }
-        let picker = EffectsPickerView(config: effectsConfig)
+        let picker = EffectsPickerView.reusable(config: effectsConfig)
         picker.onConfigChanged = { [weak self] config in
             guard let self = self else { return }
             self.effectsPreset = config.preset

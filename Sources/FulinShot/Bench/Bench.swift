@@ -14,6 +14,7 @@ import os.signpost
 enum Bench {
     static let signposter = OSSignposter(subsystem: "com.fulinlabs.fulinshot", category: "bench")
     static var isRunning = false
+    static var popStress = false
 
     private static var runTag = "run"
     private static var fd: UnsafeMutablePointer<FILE>?
@@ -70,9 +71,12 @@ enum Bench {
         CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
     }
 
-    static func mark(_ label: String) {
-        guard isRunning else { return }
-        emit("mark", (now() - captureStart) * 1000, label)
+    static func lm(_ label: String) { runTag = "launch"; emit("launchstep." + label, sinceProcessStart() * 1000) }
+
+    /// Every CaptureTimingTrace.mark during a bench run, for per-phase attribution (log key `mark`).
+    nonisolated static func traceMark(_ label: String, elapsed: Double) {
+        if label.hasPrefix("BEACON") { return }
+        DispatchQueue.main.async { MainActor.assumeIsolated { if isRunning { emit("mark", elapsed * 1000, label) } } }
     }
 
     // MARK: Capture benchmark
@@ -147,9 +151,53 @@ enum Bench {
         view.displayIfNeeded()
         await sleep(300)
 
+        if popStress {
+            // Tight open/close loop so `sample <pid>` can profile popover opening.
+            emit("popstress.begin", 0)
+            for _ in 0..<120 {
+                let anchor = NSView(frame: NSRect(x: sel.midX - 15, y: sel.minY - 60, width: 30, height: 20))
+                view.addSubview(anchor)
+                view.showEffectsPopover(anchorView: anchor)
+                await sleep(30)
+                PopoverHelper.dismiss(); anchor.removeFromSuperview()
+                await sleep(300)
+            }
+            emit("popstress.end", 0)
+        }
+
+        // 2b. popover cost split: content build vs. the NSPopover window itself
+        do {
+            let tb = now()
+            let picker = EffectsPickerView(config: view.effectsConfig)
+            emit("popparts.effects_view_build", (now() - tb) * 1000)
+            let anchor = NSView(frame: NSRect(x: sel.midX - 15, y: sel.minY - 60, width: 30, height: 20))
+            view.addSubview(anchor)
+            let t0 = now()
+            PopoverHelper.show(NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 300)), size: NSSize(width: 260, height: 300),
+                               relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+            emit("popparts.empty_popover_show", (now() - t0) * 1000)
+            _ = picker
+            do {
+                let v = ResolutionPresetsView()
+                v.ratioRows = ResolutionPresetCatalog.ratios.map { .init(title: $0.label, isSelected: false, action: {}) }
+                v.resolutionRows = ResolutionPresetCatalog.resolutions.map { .init(title: $0.label, isSelected: false, action: {}) }
+                v.showsAutoAdjustButton = true
+                let tb2 = now()
+                v.build()
+                emit("popparts.ratio_view_build", (now() - tb2) * 1000)
+                let tb3 = now()
+                v.build()
+                emit("popparts.ratio_view_rebuild_same_instance", (now() - tb3) * 1000)
+            }
+            await sleep(100)
+            PopoverHelper.dismiss(); anchor.removeFromSuperview()
+            await sleep(400)
+        }
+
         // 3. popovers (time from "click handler" to popover on screen)
         for (name, open) in [("effects", { (anchor: NSView) in view.showEffectsPopover(anchorView: anchor) }),
-                             ("ratio", { (anchor: NSView) in view.benchShowResolutionPresets(from: anchor) })] {
+                             ("ratio", { (anchor: NSView) in view.benchShowResolutionPresets(from: anchor) }),
+                             ("color", { (anchor: NSView) in view.showColorPickerPopover(target: .drawColor, anchorView: anchor) })] {
             let anchor = NSView(frame: NSRect(x: sel.midX - 15, y: sel.minY - 60, width: 30, height: 20))
             view.addSubview(anchor)
             let t0 = now()
@@ -176,6 +224,44 @@ enum Bench {
             await sleep(400)  // PopoverHelper.wasRecentlyDismissed is 0.25 s
         }
 
+        // 3b. parts of the copy path, measured in isolation
+        do {
+            let t0 = now()
+            let img = view.captureSelectedRegion()
+            let t1 = now()
+            emit("copyparts.render_region", (t1 - t0) * 1000)
+            if let img, let prepared = try? ImageEncoder.PreparedImage(img) {
+                let t2 = now()
+                emit("copyparts.prepare_snapshot", (t2 - t1) * 1000)
+                let px = try? prepared.pixelsForEncoding()
+                if let px {
+                    let t3 = now()
+                    _ = ImageEncoder.encodeWithCGImageDestination(cgImage: px, type: "public.png", lossyQuality: nil)
+                    let t4 = now()
+                    _ = ImageEncoder.encodeWithCGImageDestination(cgImage: px, type: "public.tiff", lossyQuality: nil)
+                    let t5 = now()
+                    emit("copyparts.encode_png", (t4 - t3) * 1000)
+                    for (name, filter) in [("none", 0x08), ("sub", 0x10), ("up", 0x20), ("avg", 0x40), ("paeth", 0x80)] {
+                        let d = NSMutableData()
+                        let ta = now()
+                        if let dest = CGImageDestinationCreateWithData(d as CFMutableData, "public.png" as CFString, 1, nil) {
+                            let props: [CFString: Any] = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: filter]]
+                            CGImageDestinationAddImage(dest, px, props as CFDictionary)
+                            CGImageDestinationFinalize(dest)
+                        }
+                        emit("copyparts.png_filter_\(name)", (now() - ta) * 1000, "bytes=\(d.length)")
+                    }
+                    let pngBytes = ImageEncoder.encodeWithCGImageDestination(cgImage: px, type: "public.png", lossyQuality: nil)?.count ?? 0
+                    emit("copyparts.png_default_bytes", Double(pngBytes))
+                    emit("copyparts.encode_tiff", (t5 - t4) * 1000)
+                }
+            }
+            let t6 = now()
+            let d = NSPasteboard.general
+            d.declareTypes([.png], owner: nil); d.setData(Data([0]), forType: .png)
+            emit("copyparts.pasteboard_write_tiny", (now() - t6) * 1000)
+        }
+
         // 4. Cmd+C path: confirm -> pasteboard written
         let pb = NSPasteboard.general
         let cc = pb.changeCount
@@ -188,6 +274,13 @@ enum Bench {
         }
         emit("copy.confirm_to_pasteboard", (now() - t0) * 1000,
              "pixels=\(Int(sel.width * (controller.screen.backingScaleFactor)))x\(Int(sel.height * controller.screen.backingScaleFactor))")
+        // Correctness + "paste-ready": a reader asking for PNG/TIFF now gets real, decodable data.
+        let tr = now()
+        let png = pb.data(forType: .png)
+        let tiff = pb.data(forType: .tiff)
+        let ok = png.flatMap { NSBitmapImageRep(data: $0) }.map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "PNG-INVALID"
+        emit("copy.confirm_to_png_data_ready", (now() - t0) * 1000,
+             "read=\(String(format: "%.1f", (now() - tr) * 1000))ms png=\(png?.count ?? 0) tiff=\(tiff?.count ?? 0) decoded=\(ok)")
         (NSApp.delegate as? AppDelegate)?.benchDismissAll()
     }
 }

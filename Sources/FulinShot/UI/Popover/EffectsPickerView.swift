@@ -27,7 +27,23 @@ class EffectsPickerView: NSView {
     private var saturationSlider: NSSlider!
     private var sharpnessSlider: NSSlider!
 
-    init(config: ImageEffectsConfig) {
+    private static var shared: EffectsPickerView?
+
+    /// The one picker instance, re-pointed at `config`. Building it (four NSSliders and their
+    /// first layout) cost ~20 ms per open; `prewarm` builds it right after launch.
+    static func reusable(config: ImageEffectsConfig) -> EffectsPickerView {
+        if let picker = shared {
+            picker.setConfig(config)
+            return picker
+        }
+        let picker = EffectsPickerView(config: config)
+        shared = picker
+        return picker
+    }
+
+    static func prewarm() { _ = reusable(config: ImageEffectsConfig()) }
+
+    private static func normalized(_ config: ImageEffectsConfig) -> ImageEffectsConfig {
         var normalizedConfig = config
         if normalizedConfig.preset == .vivid {
             normalizedConfig.brightness = 0
@@ -35,7 +51,17 @@ class EffectsPickerView: NSView {
             normalizedConfig.saturation = 1.0
             normalizedConfig.sharpness = 0
         }
-        self.config = normalizedConfig
+        return normalizedConfig
+    }
+
+    private func setConfig(_ newConfig: ImageEffectsConfig) {
+        config = Self.normalized(newConfig)
+        updateSliders()
+        needsDisplay = true
+    }
+
+    init(config: ImageEffectsConfig) {
+        self.config = Self.normalized(config)
         super.init(frame: .zero)
         setupSwatches()
         setupUI()

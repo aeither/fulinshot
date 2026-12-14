@@ -242,22 +242,39 @@ enum ImageEncoder {
         UserDefaults.standard.bool(forKey: "clipboardIncludesImageFormat")
     }
 
+    /// Copies the image with promised (lazy) data: the pasteboard changes as soon as the
+    /// pixels are snapshotted, and PNG/TIFF are encoded concurrently on worker threads.
+    /// A paste (or clipboard manager) that asks before they finish waits for them, so
+    /// content is identical to eager writing; only the time to "copied" shrinks.
     static func copyToClipboard(_ image: NSImage) {
         let pasteboard = NSPasteboard.general
-        let generation = beginClipboardCopy()
-        let changeCount = pasteboard.changeCount
         let includeFormat = clipboardIncludesImageFormat
         guard let prepared = try? PreparedImage(image) else { return }
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            let representations = clipboardRepresentations(for: prepared, includeConfiguredFormat: includeFormat)
-            guard !representations.isEmpty else { return }
+        let owner = LazyClipboardImage(prepared: prepared, includeConfiguredFormat: includeFormat)
+        // declareTypes clears the pasteboard itself (a separate clearContents() would
+        // count as a second change; clipboard managers recorded every copy twice, #483).
+        pasteboard.declareTypes(owner.types, owner: owner)
+        pendingClipboardOwner = owner
+    }
 
-            DispatchQueue.main.async {
-                guard isCurrentClipboardCopy(generation), pasteboard.changeCount == changeCount else { return }
-                writeImagePasteboard(pasteboard, representations: representations)
-            }
-        }
+    /// The pasteboard does not retain its owner; released in `pasteboardChangedOwner`.
+    private static var pendingClipboardOwner: LazyClipboardImage?
+
+    fileprivate static func releaseClipboardOwner(_ owner: LazyClipboardImage) {
+        if pendingClipboardOwner === owner { pendingClipboardOwner = nil }
+    }
+
+    /// PNG for the clipboard: the "up" scanline filter encodes ~2.4x faster than ImageIO's
+    /// default adaptive filtering for a ~10% larger payload. Files on disk keep the default.
+    nonisolated static func encodeClipboardPNG(_ cgImage: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.png" as CFString, 1, nil) else { return nil }
+        let properties: [CFString: Any] = [
+            kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: 0x20]  // IMAGEIO_PNG_FILTER_UP
+        ]
+        CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 
     /// Pasteboard flavors in preference order. PNG and TIFF are always present
@@ -267,7 +284,7 @@ enum ImageEncoder {
     nonisolated static func clipboardRepresentations(for prepared: PreparedImage,
                                                      includeConfiguredFormat: Bool) -> [(type: NSPasteboard.PasteboardType, data: Data)] {
         guard let pixels = try? prepared.pixelsForEncoding(),
-              let pngData = encodeWithCGImageDestination(cgImage: pixels, type: "public.png", lossyQuality: nil) else {
+              let pngData = encodeClipboardPNG(pixels) else {
             return []
         }
         var representations: [(type: NSPasteboard.PasteboardType, data: Data)] = []
@@ -306,5 +323,66 @@ enum ImageEncoder {
         for representation in representations {
             pasteboard.setData(representation.data, forType: representation.type)
         }
+    }
+}
+
+/// Promised clipboard data. Encoding starts immediately on worker threads; `provideDataFor`
+/// (called on the main thread when a reader wants a flavor) waits for the encoder.
+private nonisolated final class LazyClipboardImage: NSObject, NSPasteboardTypeOwner {
+    let types: [NSPasteboard.PasteboardType]
+    private let configuredType: NSPasteboard.PasteboardType?
+    private let group = DispatchGroup()
+    private let lock = NSLock()
+    private var results: [NSPasteboard.PasteboardType: Data] = [:]
+
+    init(prepared: ImageEncoder.PreparedImage, includeConfiguredFormat: Bool) {
+        var types: [NSPasteboard.PasteboardType] = [.png, .tiff]
+        if includeConfiguredFormat, prepared.format != .png {
+            let t = NSPasteboard.PasteboardType(prepared.format.utType.identifier)
+            configuredType = t
+            types.insert(t, at: 0)
+        } else {
+            configuredType = nil
+        }
+        self.types = types
+        super.init()
+
+        let configuredType = configuredType
+        // Pixels are decoded once (downscaling if configured), then each flavor encodes in parallel.
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            defer { group.leave() }
+            guard let pixels = try? prepared.pixelsForEncoding() else { return }
+            let flavors = DispatchGroup()
+            func run(_ type: NSPasteboard.PasteboardType, _ work: @escaping @Sendable () -> Data?) {
+                flavors.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let data = work() { self.store(data, for: type) }
+                    flavors.leave()
+                }
+            }
+            run(.png) { ImageEncoder.encodeClipboardPNG(pixels) }
+            run(.tiff) { ImageEncoder.encodeWithCGImageDestination(cgImage: pixels, type: "public.tiff", lossyQuality: nil) }
+            if let configuredType {
+                run(configuredType) { prepared.encode(pixels: pixels) }
+            }
+            flavors.wait()
+        }
+    }
+
+    private func store(_ data: Data, for type: NSPasteboard.PasteboardType) {
+        lock.lock(); results[type] = data; lock.unlock()
+    }
+
+    func pasteboard(_ sender: NSPasteboard?, provideDataForType type: NSPasteboard.PasteboardType) {
+        group.wait()
+        lock.lock(); let data = results[type]; lock.unlock()
+        // PNG is the one flavor that must exist (it was all-or-nothing before): without it
+        // the old code wrote nothing, so leave the pasteboard promise unfulfilled.
+        if let data { sender?.setData(data, forType: type) }
+    }
+
+    func pasteboardChangedOwner(_ sender: NSPasteboard) {
+        ImageEncoder.releaseClipboardOwner(self)
     }
 }

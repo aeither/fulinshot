@@ -52,12 +52,12 @@ struct ImageEffectsConfig {
 
 enum ImageEffects {
 
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private static let vividContrast: Float = 1.2
-    private static let vividSaturation: Float = 1.5
+    nonisolated(unsafe) private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private nonisolated static let vividContrast: Float = 1.2
+    private nonisolated static let vividSaturation: Float = 1.5
 
     /// Apply image effects to an NSImage. Returns the original if config is identity.
-    static func apply(to image: NSImage, config: ImageEffectsConfig) -> NSImage {
+    nonisolated static func apply(to image: NSImage, config: ImageEffectsConfig) -> NSImage {
         guard !config.isIdentity else { return image }
 
         guard let tiffData = image.tiffRepresentation,
@@ -126,8 +126,34 @@ enum ImageEffects {
         return NSImage(cgImage: outputCG, size: image.size)
     }
 
-    /// Render a small preview swatch for a preset.
-    static func presetSwatch(_ preset: ImageEffectPreset, size: CGFloat) -> NSImage {
+    // MARK: - Preset swatches
+
+    /// Swatches never change (fixed sample art, fixed presets), and rendering all of
+    /// them (NSImage -> TIFF -> CIFilter -> CGImage, once per preset) took ~35 ms on
+    /// the main thread every time the Adjust popover opened. They are rendered once,
+    /// off the main thread at launch (`prewarmPresetSwatches`), and cached as bitmaps.
+    private nonisolated static let swatchLock = NSLock()
+    nonisolated(unsafe) private static var swatchCache: [Int: NSImage] = [:]
+
+    /// Render (or fetch) a small preview swatch for a preset. Safe to call from any thread.
+    nonisolated static func presetSwatch(_ preset: ImageEffectPreset, size: CGFloat) -> NSImage {
+        let key = preset.rawValue * 10_000 + Int(size)
+        swatchLock.lock()
+        if let cached = swatchCache[key] { swatchLock.unlock(); return cached }
+        swatchLock.unlock()
+        let image = renderPresetSwatch(preset, size: size)
+        swatchLock.lock()
+        swatchCache[key] = image
+        swatchLock.unlock()
+        return image
+    }
+
+    /// Fill the swatch cache; call from a background queue.
+    nonisolated static func prewarmPresetSwatches(size: CGFloat) {
+        for preset in ImageEffectPreset.allCases { _ = presetSwatch(preset, size: size) }
+    }
+
+    private nonisolated static func renderPresetSwatch(_ preset: ImageEffectPreset, size: CGFloat) -> NSImage {
         // Create a small gradient sample image
         let sampleSize = Int(size * 2)
         let sample = NSImage(size: NSSize(width: sampleSize, height: sampleSize), flipped: false) { rect in
@@ -147,16 +173,16 @@ enum ImageEffects {
             return true
         }
 
-        if preset == .none { return sample }
-
-        let config = ImageEffectsConfig(
-            preset: preset,
-            brightness: 0, contrast: 1.0, saturation: 1.0, sharpness: 0
-        )
-        let result = apply(to: sample, config: config)
-        return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            result.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
-            return true
+        var result = sample
+        if preset != .none {
+            let config = ImageEffectsConfig(
+                preset: preset,
+                brightness: 0, contrast: 1.0, saturation: 1.0, sharpness: 0
+            )
+            result = apply(to: sample, config: config)
         }
+        // Rasterize once so drawing the swatch is a plain bitmap blit.
+        guard let cg = result.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return result }
+        return NSImage(cgImage: cg, size: NSSize(width: size, height: size))
     }
 }

@@ -31,7 +31,17 @@ struct HistoryImageSnapshot: Sendable {
                   let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            pixels = try Self.render(source, width: source.width, height: source.height)
+            // CGImages are immutable: an RGB 8-bit premultiplied-last bitmap (what the overlay's
+            // region render produces) is already in the snapshot format, so share it instead of
+            // redrawing every pixel.
+            if source.bitsPerComponent == 8, source.bitsPerPixel == 32,
+               source.colorSpace?.model == .rgb,
+               source.alphaInfo == .premultipliedLast,
+               source.byteOrderInfo == .orderDefault || source.byteOrderInfo == .order32Big {
+                pixels = source
+            } else {
+                pixels = try Self.render(source, width: source.width, height: source.height)
+            }
             pointSize = size
         }
 

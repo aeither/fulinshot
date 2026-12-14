@@ -24,6 +24,29 @@ final class ResolutionPresetsView: NSView {
     var autoAdjustShortcut: String?
     var onAutoAdjust: (() -> Void)?
 
+    /// One instance serves every open: its row views, switch, segmented control and button are
+    /// created once and re-pointed at the new state (building them cost ~8 ms and their first
+    /// layout ~10 ms per open).
+    private static var shared: ResolutionPresetsView?
+
+    /// The shared view with every option back at its default; callers set what they need and `build()`.
+    static func reusable() -> ResolutionPresetsView {
+        let view = shared ?? ResolutionPresetsView()
+        shared = view
+        view.ratioRows = []
+        view.resolutionRows = []
+        view.keepRatioOn = false
+        view.onToggleKeepRatio = nil
+        view.showsKeepRatioToggle = true
+        view.showsUnitSelector = true
+        view.unitIndex = 0
+        view.onPickUnit = nil
+        view.showsAutoAdjustButton = false
+        view.autoAdjustShortcut = nil
+        view.onAutoAdjust = nil
+        return view
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         NotificationCenter.default.addObserver(
@@ -39,6 +62,8 @@ final class ResolutionPresetsView: NSView {
 
     @objc private func hudColorsChanged() {
         guard !subviews.isEmpty else { return }
+        footerSignature = nil  // footer text colors are baked in; rebuild it
+        rowViews.removeAll()
         build()
     }
 
@@ -52,8 +77,19 @@ final class ResolutionPresetsView: NSView {
     private let keepRatioFooterH: CGFloat = 44
     private let midGap: CGFloat = 1  // vertical divider column
 
+    /// Row views kept between builds (ratio rows first, then resolution rows).
+    private var rowViews: [ResolutionPresetRow] = []
+    /// Header labels, dividers and the footer controls; the footer is kept while its layout inputs are unchanged.
+    private var decorViews: [NSView] = []
+    private var footerViews: [NSView] = []
+    private var footerSignature: String?
+    private var toggleControl: NSSwitch?
+    private var unitControl: NSSegmentedControl?
+
     func build() {
-        subviews.forEach { $0.removeFromSuperview() }
+        decorViews.forEach { $0.removeFromSuperview() }
+        decorViews.removeAll()
+        rowViews.forEach { $0.removeFromSuperview() }
 
         let rows = max(ratioRows.count, resolutionRows.count)
         let colsH = headerH + CGFloat(rows) * rowH
@@ -63,8 +99,10 @@ final class ResolutionPresetsView: NSView {
         frame.size = NSSize(width: totalW, height: totalH)
 
         // Column headers + rows (top-to-bottom).
-        addColumn(rows: ratioRows, x: 0, header: L("Aspect ratio"), colsH: colsH, totalH: totalH)
-        addColumn(rows: resolutionRows, x: colW + midGap, header: L("Resolution"), colsH: colsH, totalH: totalH)
+        var rowIndex = 0
+        addColumn(rows: ratioRows, x: 0, header: L("Aspect ratio"), colsH: colsH, totalH: totalH, rowIndex: &rowIndex)
+        addColumn(rows: resolutionRows, x: colW + midGap, header: L("Resolution"), colsH: colsH, totalH: totalH, rowIndex: &rowIndex)
+        if rowViews.count > rowIndex { rowViews.removeLast(rowViews.count - rowIndex) }
 
         // Vertical divider between columns.
         let divX = colW + midGap / 2
@@ -72,7 +110,9 @@ final class ResolutionPresetsView: NSView {
         div.wantsLayer = true
         div.layer?.backgroundColor = ToolbarLayout.iconColor.withAlphaComponent(0.12).cgColor
         addSubview(div)
+        decorViews.append(div)
 
+        let signature = "\(showsKeepRatioToggle)|\(showsUnitSelector)|\(showsAutoAdjustButton)|\(autoAdjustShortcut ?? "")"
         if activeFooterH > 0 {
             // Horizontal separator above the footer.
             let sepY = activeFooterH + vPad
@@ -80,25 +120,53 @@ final class ResolutionPresetsView: NSView {
             hsep.wantsLayer = true
             hsep.layer?.backgroundColor = ToolbarLayout.iconColor.withAlphaComponent(0.12).cgColor
             addSubview(hsep)
+            decorViews.append(hsep)
 
-            buildFooter(width: totalW, height: activeFooterH)
+            if signature != footerSignature {
+                footerViews.forEach { $0.removeFromSuperview() }
+                footerViews.removeAll()
+                toggleControl = nil
+                unitControl = nil
+                let before = Set(subviews.map(ObjectIdentifier.init))
+                buildFooter(width: totalW, height: activeFooterH)
+                footerViews = subviews.filter { !before.contains(ObjectIdentifier($0)) }
+                footerSignature = signature
+            } else {
+                footerViews.forEach { addSubview($0) }
+            }
+            toggleControl?.state = keepRatioOn ? .on : .off
+            unitControl?.selectedSegment = unitIndex
+        } else {
+            footerViews.forEach { $0.removeFromSuperview() }
+            footerViews.removeAll()
+            footerSignature = nil
         }
     }
 
-    private func addColumn(rows: [Row], x: CGFloat, header: String, colsH: CGFloat, totalH: CGFloat) {
+    private func addColumn(rows: [Row], x: CGFloat, header: String, colsH: CGFloat, totalH: CGFloat, rowIndex: inout Int) {
         var y = totalH - vPad - headerH
         let head = NSTextField(labelWithString: header.uppercased())
         head.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         head.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.5)
         head.frame = NSRect(x: x + 14, y: y, width: colW - 16, height: headerH)
         addSubview(head)
+        decorViews.append(head)
 
         for row in rows {
             y -= rowH
-            let rv = ResolutionPresetRow(frame: NSRect(x: x, y: y, width: colW, height: rowH))
+            let rv: ResolutionPresetRow
+            if rowIndex < rowViews.count {
+                rv = rowViews[rowIndex]
+            } else {
+                rv = ResolutionPresetRow(frame: .zero)
+                rowViews.append(rv)
+            }
+            rowIndex += 1
+            rv.frame = NSRect(x: x, y: y, width: colW, height: rowH)
             rv.title = row.title
             rv.isItemSelected = row.isSelected
             rv.onClick = row.action
+            rv.resetHover()
             addSubview(rv)
         }
     }
@@ -127,6 +195,7 @@ final class ResolutionPresetsView: NSView {
 
             let toggle = NSSwitch()
             toggle.state = keepRatioOn ? .on : .off
+            toggleControl = toggle
             toggle.target = self
             toggle.action = #selector(keepRatioChanged(_:))
             let sw = toggle.intrinsicContentSize
@@ -148,6 +217,7 @@ final class ResolutionPresetsView: NSView {
 
             let seg = NSSegmentedControl(labels: ["px", "pt"], trackingMode: .selectOne, target: self, action: #selector(unitChanged(_:)))
             seg.selectedSegment = unitIndex
+            unitControl = seg
             seg.segmentDistribution = .fillEqually
             let segW: CGFloat = 80
             seg.frame = NSRect(x: width - segW - 12, y: unitY, width: segW, height: 22)
@@ -186,6 +256,8 @@ private final class ResolutionPresetRow: NSView {
     var onClick: (() -> Void)?
     private var hovered = false
     private var tracking: NSTrackingArea?
+
+    func resetHover() { hovered = false; needsDisplay = true }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
