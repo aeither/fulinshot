@@ -62,6 +62,7 @@ final class MicrophoneCapture: @unchecked Sendable {
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
         ]
         let session = self.session
+        let enhancer = MicrophoneVoiceEnhancer(sampleRate: 48_000)
         let delegate = MicrophoneSampleDelegate { [weak self, weak session] sample in
             guard let clock = session?.synchronizationClock else {
                 self?.reportFailure(CaptureError.clockUnavailable); return
@@ -74,7 +75,9 @@ final class MicrophoneCapture: @unchecked Sendable {
             guard let aligned = SampleBufferTiming.retimed(sample, to: hostTime) else {
                 self?.reportFailure(CaptureError.clockUnavailable); return
             }
-            onSample(aligned)
+            // Quiet-voice leveling (mic track only). Falls back to the raw
+            // buffer if the format is not mono float PCM.
+            onSample(enhancer.enhanced(aligned) ?? aligned)
         }
         output.setSampleBufferDelegate(delegate, queue: sampleQueue)
         guard session.canAddOutput(output) else { throw CaptureError.unavailable }

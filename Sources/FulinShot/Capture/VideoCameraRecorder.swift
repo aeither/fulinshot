@@ -94,11 +94,11 @@ final class VideoCameraRecorder: @unchecked Sendable {
     /// `bounds`, AppKit screen coordinates) so the editor can replay moves
     /// and resizes made during the take. Moves while paused take effect at
     /// the point where the take resumes.
-    nonisolated func recordPlacement(frame: CGRect, in bounds: CGRect, hostTime: Double? = nil) {
+    nonisolated func recordPlacement(frame: CGRect, in bounds: CGRect, fill: Double = 0, hostTime: Double? = nil) {
         let host = hostTime ?? Self.hostNow()
         queue.async {
             guard !self.finished,
-                  let sample = CameraPlacementTrack.Sample.normalized(frame: frame, in: bounds, time: 0) else { return }
+                  let sample = CameraPlacementTrack.Sample.normalized(frame: frame, in: bounds, time: 0, fill: fill) else { return }
             let media = self.paused
                 ? self.pausedMediaTime
                 : Self.mediaTime(host: host, anchor: self.anchor, pausedTotal: self.pausedTotal)

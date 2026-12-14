@@ -3217,9 +3217,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 if webcam.startFrameTap({ sample, host in recorder.append(sample, hostTime: host) }) {
                     engine.cameraRecorder = recorder
                     // Moves and resizes during the take are replayed by the editor (#425).
-                    recorder.recordPlacement(frame: webcam.frame, in: rect)
-                    webcam.onFrameChanged = { [weak recorder] frame in
-                        recorder?.recordPlacement(frame: frame, in: rect)
+                    recorder.recordPlacement(frame: webcam.frame, in: rect, fill: Double(webcam.fullFrameProgress))
+                    webcam.onFrameChanged = { [weak recorder, weak webcam] frame in
+                        recorder?.recordPlacement(frame: frame, in: rect, fill: Double(webcam?.fullFrameProgress ?? 0))
                     }
                     engine.onCameraFinished = { [weak webcam] in
                         webcam?.onFrameChanged = nil
