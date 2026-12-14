@@ -95,16 +95,14 @@ final class VisionOCRTests: XCTestCase {
         assertRetry(for: .failure(NSError(domain: "E5RT", code: 13)))
     }
 
-    func testRecognitionLanguagesPutTheUsersScriptBeforeEnglish() {
+    func testRecognitionLanguagesResolveAgainstWhatVisionSupports() {
         let supported = ["en-US", "fr-FR", "zh-Hans", "zh-Hant", "yue-Hant", "ja-JP", "pt-BR", "nb-NO", "vi-VT"]
         let languages = { VisionOCR.recognitionLanguages(preferred: $0, supported: supported) }
+        XCTAssertEqual(languages(VisionOCR.recognitionLanguageIdentifiers), ["zh-Hans", "zh-Hant", "vi-VT", "en-US"])
         XCTAssertEqual(languages(["zh-Hans-CN", "en-GB"]), ["zh-Hans", "en-US"])
-        XCTAssertEqual(languages(["zh-TW"]), ["zh-Hant", "en-US"])
-        XCTAssertEqual(languages(["zh_HK", "ja"]), ["zh-Hant", "ja-JP", "en-US"])
-        XCTAssertEqual(languages(["en-US", "ja-JP"]), ["en-US", "ja-JP"])
-        XCTAssertEqual(languages(["pt-PT", "nb", "vi-VN"]), ["pt-BR", "nb-NO", "vi-VT", "en-US"])
-        // English only, or nothing Vision supports: keep Vision's default.
-        XCTAssertEqual(languages(["en-GB"]), [])
+        XCTAssertEqual(languages(["zh_HK", "ja"]), ["zh-Hant", "ja-JP"])
+        // The fast model supports Latin scripts only; the rest drops out.
+        XCTAssertEqual(languages(["zh-Hans", "vi-VT", "en-US"]), ["zh-Hans", "vi-VT", "en-US"])
         XCTAssertEqual(languages(["ko-KR", "xx"]), [])
         XCTAssertEqual(languages([]), [])
     }

@@ -76,15 +76,9 @@ extension OverlayView {
         let languages = TranslationService.availableLanguages
         let currentCode = TranslationService.targetLanguage
 
-        let showPopover: ([String: Bool]?) -> Void = { [weak self] appleAvailability in
+        let showPopover: () -> Void = { [weak self] in
             guard let self = self else { return }
-            // When Apple Translation is active, only show installed languages
-            let filteredLanguages: [(code: String, name: String)]
-            if let avail = appleAvailability {
-                filteredLanguages = languages.filter { avail[$0.code] == true }
-            } else {
-                filteredLanguages = languages
-            }
+            let filteredLanguages = languages
             let picker = ListPickerView()
             let pickerW: CGFloat = 220
             picker.frame.size.width = pickerW
@@ -131,14 +125,7 @@ extension OverlayView {
             }
         }
 
-        // If Apple Translation is selected, check which languages are installed
-        if TranslationService.provider == .apple {
-            TranslationService.checkAppleLanguageAvailability { availability in
-                showPopover(availability)
-            }
-        } else {
-            showPopover(nil)
-        }
+        showPopover()
     }
 
     func showBeautifyGradientPopover(anchorView: NSView? = nil, anchorRect: NSRect = .zero) {

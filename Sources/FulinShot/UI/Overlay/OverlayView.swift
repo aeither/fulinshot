@@ -12,6 +12,8 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidRequestSaveAs()
     func overlayViewDidRequestPin()
     func overlayViewDidRequestOCR()
+    /// OCR, then translate the text (shown in the OCR window). Defaults to plain OCR.
+    func overlayViewDidRequestTranslateText()
     func overlayViewDidRequestQuickSave()
     func overlayViewDidRequestFileSave()
     func overlayViewDidRequestUpload()
@@ -33,6 +35,10 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewRemoteSelectionDidFinish(_ rect: NSRect)
     func overlayViewDidRequestAddCapture()
     func overlayViewDidRequestRestoreLastSelection()
+}
+
+extension OverlayViewDelegate {
+    func overlayViewDidRequestTranslateText() { overlayViewDidRequestOCR() }
 }
 
 extension OverlayViewDelegate {
@@ -8902,16 +8908,9 @@ class OverlayView: NSView {
         case .delayCapture:
             break
         case .translate:
-            if translateEnabled {
-                // Toggle off: remove overlays, restore original
-                translateEnabled = false
-                annotations.removeAll { $0.tool == .translateOverlay }
-                isTranslating = false
-            } else {
-                translateEnabled = true
-                performTranslate(targetLang: TranslationService.targetLanguage)
-            }
-            needsDisplay = true
+            // Translated text in the OCR window, copied to the clipboard.
+            // (The in-image overlay is still reachable via macshot://ocr-translate.)
+            overlayDelegate?.overlayViewDidRequestTranslateText()
         case .record:
             // Enter recording mode — shows recording setup toolbar
             overlayDelegate?.overlayViewDidRequestEnterRecordingMode()

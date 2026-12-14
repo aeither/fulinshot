@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 
 // App-only entry points. VisionOCR.swift is also compiled into the OCR service,
@@ -17,14 +18,38 @@ extension VisionOCR {
         }
     }
 
+    /// Text and QR detection run side by side; QR detection is cheap but was
+    /// serialized behind the (possibly long) text request.
     nonisolated static func performTextAndQRCodeRecognition(
         cgImage: CGImage,
         completionHandler: @escaping (OCRScanResult) -> Void
     ) {
-        performTextRecognition(cgImage: cgImage) { observations, _ in
-            let text = observations.map(\.text).joined(separator: "\n")
-            let qrCodes = detectQRCodes(cgImage: cgImage)
-            completionHandler(OCRScanResult(text: text, qrCodes: qrCodes))
+        final class Join: @unchecked Sendable {
+            let lock = NSLock()
+            var text: ([OCRTextObservation], Error?)?
+            var qr: [QRCodePayload]?
+            var done = false
+        }
+        let join = Join()
+        func finishIfDone() {
+            join.lock.lock()
+            guard !join.done, let text = join.text, let qr = join.qr else { join.lock.unlock(); return }
+            join.done = true
+            join.lock.unlock()
+            let joined = text.0.map(\.text).joined(separator: "\n")
+            let hasText = !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            // An error only matters when it left the user with nothing.
+            let message = (hasText || !qr.isEmpty) ? nil : text.1?.localizedDescription
+            completionHandler(OCRScanResult(text: joined, qrCodes: qr, errorMessage: message))
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let qr = detectQRCodes(cgImage: cgImage)
+            join.lock.lock(); join.qr = qr; join.lock.unlock()
+            finishIfDone()
+        }
+        performTextRecognition(cgImage: cgImage) { observations, error in
+            join.lock.lock(); join.text = (observations, error); join.lock.unlock()
+            finishIfDone()
         }
     }
 }

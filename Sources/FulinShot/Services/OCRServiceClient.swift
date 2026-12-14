@@ -1,4 +1,5 @@
 import Foundation
+import CoreText
 @preconcurrency import Vision
 
 /// Sends text recognition to the macshotOCR XPC service and keeps the app
@@ -9,12 +10,17 @@ import Foundation
 /// (FB25403069). A timeout alone only hides that: the app stays poisoned until
 /// it is relaunched. So accurate recognition runs in a separate process:
 ///
-/// - Each request gets `softTimeout` to answer. If it doesn't, the caller gets
-///   an in-process fast-model result, and further requests go straight to the
+/// - The app prewarms the service at launch (`prewarm()`) so the model compile
+///   (44-66 s cold on macOS 27) happens before the first real request.
+/// - Each request gets `softTimeout` to answer. If it doesn't, the in-process
+///   fast model is tried. The fast model only reads Latin scripts, so its
+///   answer is used only when it found plausible text; otherwise the request
+///   keeps waiting for the accurate model. Further requests go straight to the
 ///   fast model while the service is busy.
-/// - The service keeps working for up to `hardDeadline`, so a first-use model
-///   compile (44-66 s observed) can still finish, then ends itself if stuck.
-///   launchd starts a fresh process for the next request.
+/// - The service keeps working for up to `hardDeadline`, then ends itself if
+///   stuck, and the caller gets an error rather than a spinner forever.
+///   launchd starts a fresh process for the next request, and the client
+///   re-warms it.
 /// - An error, or no text where the fast model finds some, means the service
 ///   can't be trusted any more: the connection is dropped, the service exits,
 ///   and the next request starts a new one.
@@ -44,8 +50,8 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
     }
 
     struct Timing: Sendable {
-        var softTimeout: TimeInterval = 10
-        var hardDeadline: TimeInterval = 120
+        var softTimeout: TimeInterval = 25
+        var hardDeadline: TimeInterval = 90
         var fastTimeout: TimeInterval = 10
         /// launchd won't relaunch a job until this long after its last launch.
         var relaunchThrottle: TimeInterval = 10
@@ -90,6 +96,10 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
     /// Set when this client replaced the service. The first failure after
     /// that can be a request that reached the old process as it exited.
     nonisolated(unsafe) private var replacedSinceLastAnswer = false
+    nonisolated(unsafe) private var rewarmScheduled = false
+    /// Re-warms in a row without a healthy answer in between; caps a loop
+    /// against a service that can't run.
+    nonisolated(unsafe) private var consecutiveRewarms = 0
     #if OCR_FAULT_INJECTION
     nonisolated(unsafe) private var nextDebugBehavior: String?
     #endif
@@ -98,6 +108,17 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
         let image: CGImage
         let languages: [String]
         let finish: Finish
+        /// False for the prewarm request: it never answers from the fast
+        /// model and never marks the service busy.
+        var fastAllowed = true
+    }
+
+    /// Reasons a result is an error rather than "no text".
+    enum ClientError: LocalizedError {
+        case unavailable
+        var errorDescription: String? {
+            "Accurate text recognition is unavailable right now (it is restarting). Please try again in a few seconds."
+        }
     }
 
     /// Calls the caller's completion once, off the client queue.
@@ -141,37 +162,70 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
     func recognize(cgImage: CGImage,
                    preferredLanguages: [String] = VisionOCR.userLanguages(),
                    includeCharacterBoxes: Bool = false,
+                   isPrewarm: Bool = false,
                    completion: @escaping ([OCRTextObservation], Error?, Route) -> Void) {
         let finish = Finish(completion)
         guard serviceName != nil else {
-            runInProcess(cgImage, finish: finish)
+            if !isPrewarm { runInProcess(cgImage, finish: finish) }
             return
         }
-        // Packing a large capture takes a moment; keep it off the client queue.
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        // Packing (and downscaling) a large capture takes a moment; keep it
+        // off the client queue.
+        DispatchQueue.global(qos: isPrewarm ? .utility : .userInitiated).async { [self] in
             let packed = OCRServicePixels.pack(cgImage)
             queue.async { [self] in
                 start(image: cgImage, packed: packed, languages: preferredLanguages,
-                      includeCharacterBoxes: includeCharacterBoxes, finish: finish)
+                      includeCharacterBoxes: includeCharacterBoxes, finish: finish, fastAllowed: !isPrewarm)
             }
         }
+    }
+
+    /// Loads the accurate model in the service before the first real request,
+    /// with the same languages. Low priority and fire-and-forget.
+    func prewarm() {
+        guard serviceName != nil, let image = Self.makeWarmupImage() else { return }
+        recognize(cgImage: image, isPrewarm: true) { _, _, _ in }
+    }
+
+    /// Mixed Chinese / Vietnamese / English text. A blank image may never wake
+    /// the recognizer, so the warm-up image has to contain real text.
+    nonisolated static func makeWarmupImage() -> CGImage? {
+        let width = 640, height = 140
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("PingFang SC" as CFString, 30, nil)
+        let lines = ["你好，世界 繁體中文 Hello", "Xin chào thế giới, tiếng Việt"]
+        for (index, text) in lines.enumerated() {
+            let attributes: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1),
+            ]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            context.textPosition = CGPoint(x: 16, y: CGFloat(height - 50 - index * 50))
+            CTLineDraw(line, context)
+        }
+        return context.makeImage()
     }
 
     // MARK: - Request lifecycle (on `queue`)
 
     private func start(image: CGImage, packed: (data: Data, width: Int, height: Int, bytesPerRow: Int)?,
-                       languages: [String], includeCharacterBoxes: Bool, finish: Finish) {
+                       languages: [String], includeCharacterBoxes: Bool, finish: Finish, fastAllowed: Bool = true) {
+        let waiting = Pending(image: image, languages: languages, finish: finish, fastAllowed: fastAllowed)
         if disabled || packed == nil {
-            runWithoutService(image, languages: languages, finish: finish)
+            if fastAllowed { runWithoutService(image, languages: languages, finish: finish) }
             return
         }
         if serviceBusy {
-            runFast(image, languages: languages) { finish($0, $1, .fastWhileServiceBusy) }
+            answerFromFast(waiting, route: .fastWhileServiceBusy)
             return
         }
         if let allowed = relaunchAllowedAt {
             if Date() < allowed {
-                runFast(image, languages: languages) { finish($0, $1, .fastWhileServiceRestarts) }
+                answerFromFast(waiting, route: .fastWhileServiceRestarts)
                 return
             }
             relaunchAllowedAt = nil
@@ -193,14 +247,21 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
               let proxy = proxy(errorHandler: { [weak self] error in
                   self?.queue.async { self?.serviceFailed(error, attempt: attempt, generation: generation) }
               }) else {
-            runWithoutService(image, languages: languages, finish: finish)
+            if fastAllowed { runWithoutService(image, languages: languages, finish: finish) }
             return
         }
 
-        pending[attempt] = Pending(image: image, languages: languages, finish: finish)
+        pending[attempt] = waiting
         if serviceLaunchedAt == nil { serviceLaunchedAt = Date() }
-        queue.asyncAfter(deadline: .now() + timing.softTimeout) { [weak self] in
-            self?.softTimeoutExpired(attempt: attempt)
+        if fastAllowed {
+            queue.asyncAfter(deadline: .now() + timing.softTimeout) { [weak self] in
+                self?.softTimeoutExpired(attempt: attempt)
+            }
+        }
+        // The service ends itself at hardDeadline; this is the caller's own
+        // limit, so an answer or an error always arrives.
+        queue.asyncAfter(deadline: .now() + timing.hardDeadline + 5) { [weak self] in
+            self?.hardDeadlineExpired(attempt: attempt)
         }
         proxy.recognize(requestData, pixels: packed!.data) { [weak self] data, message in
             self?.queue.async { self?.serviceReplied(attempt: attempt, data: data, message: message) }
@@ -216,16 +277,17 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
 
         guard message == nil, let data,
               let response = try? JSONDecoder().decode(OCRServiceResponse.self, from: data) else {
-            replaceService()
-            runFast(request.image, languages: request.languages) { request.finish($0, $1, .fastAfterServiceFailure) }
+            replaceService(rewarm: request.fastAllowed)
+            answerFromFast(request, route: .fastAfterServiceFailure)
             return
         }
+        consecutiveRewarms = 0
         let lines = response.lines.map { line in
             OCRTextObservation(text: line.text, boundingBox: line.boundingBox, substringBounds: { range in
                 OCRCharacterBoxes.union(text: line.text, boxes: line.characterBoxes, range: range)
             })
         }
-        if Self.containsText(lines) {
+        if Self.containsText(lines) || !request.fastAllowed {
             request.finish(lines, nil, .service)
             return
         }
@@ -242,9 +304,44 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
     }
 
     private func softTimeoutExpired(attempt: UInt64) {
+        guard let request = pending[attempt] else { return }
+        runFast(request.image, languages: request.languages) { [weak self] lines, _ in
+            self?.queue.async {
+                // The service may have answered while the fast model ran.
+                guard let self, let request = self.pending[attempt] else { return }
+                // The fast model reads only Latin scripts. Empty or garbled
+                // output is no answer: keep waiting for the accurate model.
+                guard Self.isPlausible(lines) else { return }
+                self.pending.removeValue(forKey: attempt)
+                self.serviceBusy = true
+                request.finish(lines, nil, .fastAfterTimeout)
+            }
+        }
+    }
+
+    /// Nothing came back from the service in time and the fast model had no
+    /// usable answer: stop waiting, restart the service, and say so.
+    private func hardDeadlineExpired(attempt: UInt64) {
         guard let request = pending.removeValue(forKey: attempt) else { return }
-        serviceBusy = true
-        runFast(request.image, languages: request.languages) { request.finish($0, $1, .fastAfterTimeout) }
+        replaceService(rewarm: request.fastAllowed)
+        request.finish([], OCRRecognitionSession.Failure.timedOut, .fastAfterTimeout)
+    }
+
+    /// Answers from the fast model after the accurate one failed or isn't
+    /// available. Plausible text is returned; empty or garbled output is an
+    /// error, because after a failure "no text" would be a guess.
+    private func answerFromFast(_ request: Pending, route: Route) {
+        guard request.fastAllowed else {
+            request.finish([], ClientError.unavailable, route)
+            return
+        }
+        runFast(request.image, languages: request.languages) { lines, error in
+            if Self.isPlausible(lines) {
+                request.finish(lines, nil, route)
+            } else {
+                request.finish([], error ?? ClientError.unavailable, route)
+            }
+        }
     }
 
     /// The service process went away (crash, its own deadline, or replacement)
@@ -256,7 +353,7 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
         // change.
         guard generation == connectionGeneration else {
             guard let request = pending.removeValue(forKey: attempt) else { return }
-            runFast(request.image, languages: request.languages) { request.finish($0, $1, .fastAfterServiceFailure) }
+            answerFromFast(request, route: .fastAfterServiceFailure)
             return
         }
         serviceEnded()
@@ -274,18 +371,35 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
             dropConnection()
         }
         if disabled {
-            runWithoutService(request.image, languages: request.languages, finish: request.finish)
+            if request.fastAllowed {
+                runWithoutService(request.image, languages: request.languages, finish: request.finish)
+            }
         } else {
-            runFast(request.image, languages: request.languages) { request.finish($0, $1, .fastAfterServiceFailure) }
+            if request.fastAllowed { scheduleRewarm() }
+            answerFromFast(request, route: .fastAfterServiceFailure)
         }
     }
 
     /// Drop the connection; the service exits when it notices, and the next
     /// request gets a new process.
-    private func replaceService() {
+    private func replaceService(rewarm: Bool = true) {
         dropConnection()
         replacedSinceLastAnswer = true
         serviceEnded()
+        if rewarm { scheduleRewarm() }
+    }
+
+    /// A replaced service starts cold. Warm it once launchd will relaunch it,
+    /// unless it keeps failing.
+    private func scheduleRewarm() {
+        guard !rewarmScheduled, !disabled, consecutiveRewarms < 2 else { return }
+        rewarmScheduled = true
+        consecutiveRewarms += 1
+        queue.asyncAfter(deadline: .now() + timing.relaunchThrottle + 1) { [weak self] in
+            guard let self else { return }
+            self.rewarmScheduled = false
+            self.prewarm()
+        }
     }
 
     private func dropConnection() {
@@ -368,6 +482,19 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
         VisionOCR.performTextRecognitionInProcess(cgImage: image) { lines, error in
             finish(lines, error, .inProcess)
         }
+    }
+
+    /// Text the fast model can be trusted with: some text, mostly made of
+    /// letters, digits, punctuation and spaces (on a page it can't read, it
+    /// returns symbol soup).
+    static func isPlausible(_ lines: [OCRTextObservation]) -> Bool {
+        guard containsText(lines) else { return false }
+        let text = lines.map(\.text).joined()
+        let good = text.unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || CharacterSet.whitespaces.contains($0)
+                || CharacterSet.punctuationCharacters.contains($0)
+        }.count
+        return Double(good) >= 0.7 * Double(max(1, text.unicodeScalars.count))
     }
 
     private static func containsText(_ lines: [OCRTextObservation]) -> Bool {

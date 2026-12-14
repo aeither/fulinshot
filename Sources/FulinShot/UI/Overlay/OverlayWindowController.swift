@@ -140,6 +140,9 @@ class OverlayWindowController {
     /// capture sessions, so async work (OCR) only acts if the session that
     /// started it is still live.
     private var sessionGeneration = 0
+    /// Set for the duration of the `overlayDidRequestOCR` callback: the OCR
+    /// window should translate the text as soon as it opens.
+    private(set) var ocrWantsTranslation = false
     /// Text + QR recognition for the OCR action. Calls back on any queue.
     var recognizeTextAndQRCodes: (CGImage, @escaping (OCRScanResult) -> Void) -> Void = { cgImage, completion in
         DispatchQueue.global(qos: .userInitiated).async {
@@ -689,7 +692,11 @@ extension OverlayWindowController: OverlayViewDelegate {
         overlayDelegate?.overlayDidRequestPin(self, image: image, annotationData: annotationData, source: source)
     }
 
-    func overlayViewDidRequestOCR() {
+    func overlayViewDidRequestOCR() { requestOCR(translate: false) }
+
+    func overlayViewDidRequestTranslateText() { requestOCR(translate: true) }
+
+    private func requestOCR(translate: Bool) {
         guard let image = captureRegion() else { return }
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return
@@ -704,7 +711,9 @@ extension OverlayWindowController: OverlayViewDelegate {
                 guard let self = self, self.sessionGeneration == generation else { return }
                 self.playCopySound()
                 self.dismiss()
+                self.ocrWantsTranslation = translate
                 self.overlayDelegate?.overlayDidRequestOCR(self, result: result, image: image)
+                self.ocrWantsTranslation = false
             }
         }
     }

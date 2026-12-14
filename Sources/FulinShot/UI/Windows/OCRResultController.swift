@@ -4,34 +4,46 @@ class OCRResultController: NSObject {
 
     private var window: NSPanel?
     private var textView: ScopedUndoTextView?
-    private var charCountLabel: NSTextField?
+    private var translationTextView: NSTextView?
+    private var translationBlock: NSStackView?
+    private var translationTitle: NSTextField?
+    private var statusLabel: NSTextField?
     private var translateButton: NSButton?
-    private var langPopup: NSPopUpButton?
+    private var installButton: NSButton?
     private var copyButton: NSButton?
     private var spinnerView: NSProgressIndicator?
 
     private var originalText: String
     private var qrCodes: [QRCodePayload]
-    private var isShowingTranslation = false
+    private var translatedText: String?
+    private var missingPack: TranslationService.LanguagePair?
+    private var autoTranslate: Bool
+    private var translationGeneration = 0
+
+    private var hasText: Bool { !originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// Invoked once when the window closes (either close button or title-bar
     /// red-X), so the owner can drop its reference to this controller.
     var onClose: (() -> Void)?
 
-    init(text: String, image: NSImage?, qrCodes: [QRCodePayload] = []) {
+    /// `errorMessage` is why recognition failed (as opposed to finding no
+    /// text). `autoTranslate` translates as soon as the window opens and puts
+    /// the translation on the clipboard.
+    init(text: String, image: NSImage?, qrCodes: [QRCodePayload] = [],
+         errorMessage: String? = nil, autoTranslate: Bool = false) {
         self.originalText = text
         self.qrCodes = qrCodes
+        self.autoTranslate = autoTranslate
         super.init()
-        buildWindow(text: text, image: image, qrCodes: qrCodes)
+        buildWindow(text: text, image: image, qrCodes: qrCodes, errorMessage: errorMessage)
     }
 
     // MARK: - Build
 
-    private func buildWindow(text: String, image: NSImage?, qrCodes: [QRCodePayload]) {
+    private func buildWindow(text: String, image: NSImage?, qrCodes: [QRCodePayload], errorMessage: String?) {
         let W: CGFloat = 720
-        let H: CGFloat = 460
+        let H: CGFloat = 480
         let previewW: CGFloat = image != nil ? 240 : 0
-        let gap: CGFloat = 0
 
         guard let screen = NSScreen.preferred else { return }
         let origin = NSPoint(
@@ -54,7 +66,7 @@ class OCRResultController: NSObject {
         // in-app close buttons (otherwise the controller stays retained with a
         // live-but-hidden panel).
         panel.delegate = self
-        panel.minSize = NSSize(width: 480, height: 300)
+        panel.minSize = NSSize(width: 480, height: 320)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = false
 
@@ -79,7 +91,6 @@ class OCRResultController: NSObject {
             imgView.autoresizingMask = [.width, .height]
             previewContainer.addSubview(imgView)
 
-            // Vertical separator
             let sep = NSBox(frame: NSRect(x: previewW, y: 0, width: 1, height: H))
             sep.boxType = .custom
             sep.borderColor = NSColor.separatorColor
@@ -89,56 +100,23 @@ class OCRResultController: NSObject {
             cv.addSubview(sep)
         }
 
-        // ── Right: text area + controls ──────────────────────
-        let rightX = previewW + gap
+        // ── Right: header (status), text blocks, footer ──────
+        let rightX = previewW
         let rightW = W - rightX
         let footerH: CGFloat = 52
-        let headerH: CGFloat = 52
+        let headerH: CGFloat = 44
 
-        // Header bar (language selector + stats)
         let header = NSView(frame: NSRect(x: rightX, y: H - headerH, width: rightW, height: headerH))
         header.autoresizingMask = [.width, .minYMargin]
         cv.addSubview(header)
 
-        let headerRow = NSStackView(frame: NSRect(x: 12, y: 12, width: rightW - 24, height: 28))
+        let headerRow = NSStackView(frame: NSRect(x: 12, y: 8, width: rightW - 24, height: 28))
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
-        headerRow.distribution = .fill
         headerRow.spacing = 8
         headerRow.autoresizingMask = [.width]
         header.addSubview(headerRow)
 
-        // Language popup
-        let langLabel = NSTextField(labelWithString: L("Translate to:"))
-        langLabel.font = NSFont.systemFont(ofSize: 12)
-        langLabel.textColor = .secondaryLabelColor
-        langLabel.setContentHuggingPriority(.required, for: .horizontal)
-        headerRow.addArrangedSubview(langLabel)
-
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        for lang in TranslationService.availableLanguages {
-            popup.addItem(withTitle: lang.name)
-            popup.lastItem?.representedObject = lang.code
-        }
-        // Select saved language
-        let savedCode = TranslationService.targetLanguage
-        if let idx = TranslationService.availableLanguages.firstIndex(where: { $0.code == savedCode }) {
-            popup.selectItem(at: idx)
-        }
-        popup.target = self
-        popup.action = #selector(languageChanged(_:))
-        popup.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        headerRow.addArrangedSubview(popup)
-        self.langPopup = popup
-
-        // Translate button
-        let translateBtn = NSButton(title: L("Translate"), target: self, action: #selector(toggleTranslate))
-        translateBtn.bezelStyle = .rounded
-        translateBtn.widthAnchor.constraint(equalToConstant: 100).isActive = true
-        headerRow.addArrangedSubview(translateBtn)
-        self.translateButton = translateBtn
-
-        // Spinner (hidden)
         let spinner = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -149,45 +127,39 @@ class OCRResultController: NSObject {
         headerRow.addArrangedSubview(spinner)
         self.spinnerView = spinner
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        headerRow.addArrangedSubview(spacer)
+        let status = NSTextField(labelWithString: "")
+        status.font = NSFont.systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        headerRow.addArrangedSubview(status)
+        self.statusLabel = status
 
-        // Char/word count label
-        let charCount = text.count
-        let wordCount = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-        let countLbl = NSTextField(labelWithString: String(format: L("%d chars · %d words"), charCount, wordCount))
-        countLbl.font = NSFont.systemFont(ofSize: 11)
-        countLbl.textColor = .tertiaryLabelColor
-        countLbl.alignment = .right
-        countLbl.lineBreakMode = .byTruncatingTail
-        countLbl.setContentHuggingPriority(.required, for: .horizontal)
-        countLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
-        headerRow.addArrangedSubview(countLbl)
-        self.charCountLabel = countLbl
+        let installBtn = NSButton(title: L("Install language pack…"), target: self, action: #selector(installLanguagePack))
+        installBtn.bezelStyle = .rounded
+        installBtn.controlSize = .small
+        installBtn.isHidden = true
+        headerRow.addArrangedSubview(installBtn)
+        self.installButton = installBtn
 
-        // Header separator
         let headerSep = NSBox(frame: NSRect(x: rightX, y: H - headerH - 1, width: rightW, height: 1))
         headerSep.boxType = .separator
         headerSep.autoresizingMask = [.width, .minYMargin]
         cv.addSubview(headerSep)
 
-        // Footer separator
         let footerSep = NSBox(frame: NSRect(x: rightX, y: footerH, width: rightW, height: 1))
         footerSep.boxType = .separator
         footerSep.autoresizingMask = [.width]
         cv.addSubview(footerSep)
 
-        // Footer bar
         let footer = NSView(frame: NSRect(x: rightX, y: 0, width: rightW, height: footerH))
         footer.autoresizingMask = [.width]
         cv.addSubview(footer)
 
-        // Copy button (primary, right-aligned)
         let copyBtn = NSButton(title: L("Copy") + "  ⌘↩", target: self, action: #selector(copyAll))
         copyBtn.bezelStyle = .rounded
-        copyBtn.frame = NSRect(x: rightW - 110, y: (footerH - 28) / 2, width: 100, height: 28)
+        copyBtn.frame = NSRect(x: rightW - 130, y: (footerH - 28) / 2, width: 120, height: 28)
         copyBtn.autoresizingMask = [.minXMargin]
         copyBtn.keyEquivalent = "\r"
         copyBtn.keyEquivalentModifierMask = [.command]
@@ -195,47 +167,49 @@ class OCRResultController: NSObject {
         footer.addSubview(copyBtn)
         self.copyButton = copyBtn
 
-        // AI Search button
+        let translateBtn = NSButton(title: L("Translate"), target: self, action: #selector(translateTapped))
+        translateBtn.bezelStyle = .rounded
+        translateBtn.frame = NSRect(x: rightW - 240, y: (footerH - 28) / 2, width: 100, height: 28)
+        translateBtn.autoresizingMask = [.minXMargin]
+        translateBtn.isEnabled = hasText
+        footer.addSubview(translateBtn)
+        self.translateButton = translateBtn
+
         let aiSearchBtn = NSButton(title: L("AI Search"), target: self, action: #selector(openAISearch))
         aiSearchBtn.bezelStyle = .rounded
-        aiSearchBtn.frame = NSRect(x: rightW - 220, y: (footerH - 28) / 2, width: 100, height: 28)
+        aiSearchBtn.frame = NSRect(x: rightW - 350, y: (footerH - 28) / 2, width: 100, height: 28)
         aiSearchBtn.autoresizingMask = [.minXMargin]
         footer.addSubview(aiSearchBtn)
 
         let qrSectionH = qrCodes.isEmpty ? CGFloat(0) : min(CGFloat(46 + qrCodes.count * 36), 168)
 
-        // Scrollable text view
+        // Text blocks: original on top, translation below (hidden until it exists).
         let textAreaY = footerH + 1
         let textAreaH = H - headerH - 1 - footerH - 1 - qrSectionH
-        let scrollView = NSScrollView(frame: NSRect(x: rightX, y: textAreaY + qrSectionH, width: rightW, height: textAreaH))
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        cv.addSubview(scrollView)
 
-        let tv = ScopedUndoTextView(frame: NSRect(x: 0, y: 0, width: rightW, height: textAreaH))
-        tv.isEditable = true
-        tv.isSelectable = true
-        tv.isRichText = false
-        tv.allowsUndo = true
-        tv.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        tv.textContainerInset = NSSize(width: 14, height: 14)
-        tv.isVerticallyResizable = true
-        tv.isHorizontallyResizable = false
-        tv.textContainer?.widthTracksTextView = true
-        tv.autoresizingMask = [.width, .height]
-        tv.drawsBackground = false
-        let noTextMessage = L("(No text detected in the selected area)")
-        tv.string = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? noTextMessage
-            : text
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            tv.textColor = .secondaryLabelColor
+        let original = makeTextBlock(title: L("Original"), editable: true)
+        let tv = original.textView as! ScopedUndoTextView
+        if hasText {
+            tv.string = text
+        } else {
+            tv.string = errorMessage ?? L("(No text detected in the selected area)")
+            tv.textColor = errorMessage == nil ? .secondaryLabelColor : .systemOrange
         }
-        tv.usesFindBar = true
-        scrollView.documentView = tv
         self.textView = tv
+
+        let translation = makeTextBlock(title: "", editable: false)
+        translation.block.isHidden = true
+        self.translationTextView = translation.textView
+        self.translationBlock = translation.block
+        self.translationTitle = translation.title
+
+        let blocks = NSStackView(views: [original.block, translation.block])
+        blocks.orientation = .vertical
+        blocks.distribution = .fillEqually
+        blocks.spacing = 0
+        blocks.frame = NSRect(x: rightX, y: textAreaY + qrSectionH, width: rightW, height: textAreaH)
+        blocks.autoresizingMask = [.width, .height]
+        cv.addSubview(blocks)
 
         if !qrCodes.isEmpty {
             let qrSection = makeQRCodeSection(
@@ -248,6 +222,44 @@ class OCRResultController: NSObject {
 
         panel.contentView = cv
         self.window = panel
+        updateCopyButton()
+    }
+
+    private func makeTextBlock(title: String, editable: Bool)
+        -> (block: NSStackView, textView: NSTextView, title: NSTextField) {
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+
+        let tv: NSTextView = editable ? ScopedUndoTextView(frame: .zero) : NSTextView(frame: .zero)
+        tv.isEditable = editable
+        tv.isSelectable = true
+        tv.isRichText = false
+        tv.allowsUndo = editable
+        tv.font = NSFont.systemFont(ofSize: 14)
+        tv.textContainerInset = NSSize(width: 10, height: 6)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.textContainer?.widthTracksTextView = true
+        tv.autoresizingMask = [.width]
+        tv.drawsBackground = false
+        tv.usesFindBar = true
+        scrollView.documentView = tv
+
+        let block = NSStackView(views: [label, scrollView])
+        block.orientation = .vertical
+        block.alignment = .leading
+        block.spacing = 2
+        block.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 4, right: 4)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.widthAnchor.constraint(equalTo: block.widthAnchor, constant: -18).isActive = true
+        return (block, tv, label)
     }
 
     private func makeQRCodeSection(qrCodes: [QRCodePayload], frame: NSRect) -> NSView {
@@ -316,10 +328,14 @@ class OCRResultController: NSObject {
     func show() {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let tv = self.textView else { return }
-            self.window?.makeFirstResponder(tv)
-            tv.selectAll(nil)
+        if autoTranslate && hasText {
+            startTranslation()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let tv = self.textView else { return }
+                self.window?.makeFirstResponder(tv)
+                tv.selectAll(nil)
+            }
         }
     }
 
@@ -330,8 +346,10 @@ class OCRResultController: NSObject {
     }
 
     private func tearDown() {
+        translationGeneration += 1  // drop a translation still in flight
         textView?.discardUndoHistory()
         textView = nil
+        translationTextView = nil
         window?.delegate = nil
         window = nil
         onClose?()
@@ -343,10 +361,20 @@ class OCRResultController: NSObject {
 
     // MARK: - Actions
 
+    /// Translation if there is one, else the (possibly edited) original.
+    private var primaryText: String {
+        if let translatedText, !translatedText.isEmpty { return translatedText }
+        guard hasText else { return qrCodes.map(\.value).joined(separator: "\n") }
+        return textView?.string ?? originalText
+    }
+
+    private func updateCopyButton() {
+        let title = translatedText == nil ? L("Copy") : L("Copy translation")
+        copyButton?.title = title + "  ⌘↩"
+    }
+
     @objc private func copyAll() {
-        let text = textView?.string ?? ""
-        let noTextMessage = L("(No text detected in the selected area)")
-        let copyText = text == noTextMessage ? qrCodes.map(\.value).joined(separator: "\n") : text
+        let copyText = primaryText
         guard !copyText.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(copyText, forType: .string)
@@ -366,110 +394,73 @@ class OCRResultController: NSObject {
     }
 
     @objc private func openAISearch() {
-        guard let text = textView?.string, !text.isEmpty else { return }
+        let text = primaryText
+        guard !text.isEmpty else { return }
         guard let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://www.google.com/search?q=\(encoded)&csuir=1&udm=50") else { return }
         NSWorkspace.shared.open(url)
         close()
     }
 
-    @objc private func languageChanged(_ sender: NSPopUpButton) {
-        guard let code = sender.selectedItem?.representedObject as? String else { return }
-        TranslationService.targetLanguage = code
-        // If currently showing translation, re-translate with new language
-        if isShowingTranslation {
-            performTranslation(targetLang: code)
-        }
+    @objc private func translateTapped() { startTranslation() }
+
+    private func setBusy(_ busy: Bool, message: String) {
+        translateButton?.isEnabled = !busy && hasText
+        spinnerView?.isHidden = !busy
+        if busy { spinnerView?.startAnimation(nil) } else { spinnerView?.stopAnimation(nil) }
+        statusLabel?.stringValue = message
+        statusLabel?.textColor = .secondaryLabelColor
     }
 
-    @objc private func toggleTranslate() {
-        if isShowingTranslation {
-            restoreOriginal()
-        } else {
-            let code = (langPopup?.selectedItem?.representedObject as? String)
-                ?? TranslationService.targetLanguage
-            performTranslation(targetLang: code)
-        }
-    }
+    /// Source language is detected; Chinese, Vietnamese and anything else that
+    /// isn't English goes to English, English goes to Simplified Chinese. The
+    /// result is shown under the original and copied to the clipboard.
+    private func startTranslation() {
+        let source = textView?.string ?? originalText
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        translationGeneration += 1
+        let generation = translationGeneration
+        installButton?.isHidden = true
+        setBusy(true, message: L("Translating…"))
 
-    @objc private func restoreOriginal() {
-        isShowingTranslation = false
-        setTextViewString(originalText)  // registers undo back to translated state
-        translateButton?.title = L("Translate")
-        updateCharCount(for: originalText)
-    }
-
-    /// Sets the text view string and registers an undo action that restores
-    /// the previous string AND flips isShowingTranslation + button title.
-    private func setTextViewString(_ newText: String) {
-        guard let tv = textView, let um = tv.undoManager else {
-            textView?.string = newText
-            return
-        }
-        let previousText = tv.string
-        let wasShowingTranslation = isShowingTranslation
-        tv.string = newText
-        um.registerUndo(withTarget: self) { [weak self] target in
-            guard let self = self else { return }
-            self.isShowingTranslation = wasShowingTranslation
-            self.setTextViewString(previousText)
-            self.translateButton?.title = wasShowingTranslation ? L("Show Original") : L("Translate")
-            self.updateCharCount(for: previousText)
-        }
-        um.setActionName(L("Translation"))
-    }
-
-    private func performTranslation(targetLang: String) {
-        guard let tv = textView else { return }
-        let sourceText = isShowingTranslation ? originalText : tv.string
-        guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !sourceText.hasPrefix("(No text") else { return }
-
-        translateButton?.isEnabled = false
-        spinnerView?.isHidden = false
-        spinnerView?.startAnimation(nil)
-
-        // Split into lines for per-line translation (preserves layout)
-        let lines = sourceText.components(separatedBy: "\n")
-        let nonEmpty = lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-        TranslationService.translateBatch(texts: nonEmpty, targetLang: targetLang) { [weak self] result in
-            guard let self = self else { return }
-            self.spinnerView?.stopAnimation(nil)
-            self.spinnerView?.isHidden = true
-            self.translateButton?.isEnabled = true
-
+        TranslationService.translateAuto(source) { [weak self] result in
+            guard let self, self.translationGeneration == generation, self.window != nil else { return }
             switch result {
             case .failure(let error):
-                let alert = NSAlert()
-                alert.messageText = L("Translation Failed")
-                alert.informativeText = error.localizedDescription
-                alert.alertStyle = .warning
-                if let window = self.window { alert.beginSheetModal(for: window) }
-
-            case .success(let translated):
-                // Restore empty lines to preserve paragraph structure
-                var result: [String] = []
-                for (i, original) in lines.enumerated() {
-                    if original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        result.append("")
-                    } else if i < translated.count {
-                        result.append(translated[i])
-                    }
+                self.setBusy(false, message: String(format: L("Translation failed: %@"), error.localizedDescription))
+                self.statusLabel?.textColor = .systemOrange
+            case .success(let outcome):
+                self.translatedText = outcome.text
+                self.translationTextView?.string = outcome.text
+                self.translationTitle?.stringValue = L("Translation") + " (" + outcome.pair.displayName + ")"
+                self.translationBlock?.isHidden = false
+                self.setBusy(false, message: outcome.engine.rawValue)
+                self.updateCopyButton()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(outcome.text, forType: .string)
+                if let missing = outcome.missingPack {
+                    self.missingPack = missing
+                    self.statusLabel?.stringValue = String(
+                        format: L("%@ - used Google Translate. Install the %@ language pack for offline, higher quality translation."),
+                        outcome.engine.rawValue, missing.displayName)
+                    self.installButton?.isHidden = false
                 }
-                let translatedText = result.joined(separator: "\n")
-                self.isShowingTranslation = true
-                self.setTextViewString(translatedText)
-                self.translateButton?.title = L("Show Original")
-                self.updateCharCount(for: translatedText)
             }
         }
     }
 
-    private func updateCharCount(for text: String) {
-        let chars = text.count
-        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-        charCountLabel?.stringValue = String(format: L("%d chars · %d words"), chars, words)
+    @objc private func installLanguagePack() {
+        guard let pair = missingPack, let window else { return }
+        installButton?.isEnabled = false
+        LanguagePackInstaller.requestInstall(pair, in: window) { [weak self] success in
+            guard let self, self.window != nil else { return }
+            self.installButton?.isEnabled = true
+            if success {
+                self.installButton?.isHidden = true
+                self.missingPack = nil
+                self.startTranslation()  // now answered on-device
+            }
+        }
     }
 }
 

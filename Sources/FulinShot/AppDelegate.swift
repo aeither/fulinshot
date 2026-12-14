@@ -297,6 +297,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // traces to distinguish Jetsam kills from normal termination.
         setupSignalHandlers()
 
+        // Load the accurate OCR model now: a cold compile takes up to a minute
+        // on macOS 27 and would otherwise land on the first real OCR request.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+            OCRServiceClient.shared.prewarm()
+        }
+
         // Offer to move to /Applications if running from a DMG or translocated path
         promptToMoveToApplicationsIfNeeded()
 
@@ -2309,7 +2315,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
                     if shouldShowWindow {
                         self.ocrController?.close()
-                        let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes)
+                        let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
+                                                      errorMessage: result.errorMessage)
                         // Drop our reference when the window closes (incl. red-X),
                         // but only if it's still this controller (a newer OCR run
                         // may have replaced it).
@@ -2911,7 +2918,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
 
         if shouldShowWindow {
             ocrController?.close()
-            let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes)
+            let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
+                                          errorMessage: result.errorMessage,
+                                          autoTranslate: controller.ocrWantsTranslation)
             ocr.onClose = { [weak self, weak ocr] in
                 if self?.ocrController === ocr { self?.ocrController = nil }
             }

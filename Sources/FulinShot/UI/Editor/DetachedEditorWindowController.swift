@@ -735,7 +735,11 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
         autoSaveToHistoryIfNeeded(save)
     }
 
-    func overlayViewDidRequestOCR() {
+    func overlayViewDidRequestOCR() { requestOCR(translate: false) }
+
+    func overlayViewDidRequestTranslateText() { requestOCR(translate: true) }
+
+    private func requestOCR(translate: Bool) {
         guard let image = overlayView?.captureSelectedRegion(),
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -753,7 +757,8 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
                     }
                     if shouldShowWindow {
                         self.ocrController?.close()
-                        let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes)
+                        let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
+                                                      errorMessage: result.errorMessage, autoTranslate: translate)
                         ocr.onClose = { [weak self, weak ocr] in
                             if self?.ocrController === ocr { self?.ocrController = nil }
                         }

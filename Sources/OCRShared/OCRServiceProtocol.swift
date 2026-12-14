@@ -67,10 +67,19 @@ package nonisolated struct OCRServiceResponse: Codable, Sendable {
 }
 
 package nonisolated enum OCRServicePixels {
-    /// Draws `image` into a tightly packed sRGB RGBA8 buffer.
-    package static func pack(_ image: CGImage) -> (data: Data, width: Int, height: Int, bytesPerRow: Int)? {
-        let width = image.width, height = image.height
-        guard width > 0, height > 0 else { return nil }
+    /// Longest side sent to the service. Vision works on a downscaled copy
+    /// anyway; a 5K Retina selection is ~59 MB of RGBA that only costs time to
+    /// copy and send. Boxes are normalized, so scaling doesn't affect them.
+    package static let maxDimension = 3200
+
+    /// Draws `image` into a tightly packed sRGB RGBA8 buffer, scaled down so
+    /// its longest side is at most `maxDimension`.
+    package static func pack(_ image: CGImage, maxDimension: Int = OCRServicePixels.maxDimension)
+        -> (data: Data, width: Int, height: Int, bytesPerRow: Int)? {
+        guard image.width > 0, image.height > 0 else { return nil }
+        let shrink = min(1.0, Double(maxDimension) / Double(max(image.width, image.height)))
+        let width = max(1, Int((Double(image.width) * shrink).rounded()))
+        let height = max(1, Int((Double(image.height) * shrink).rounded()))
         let bytesPerRow = width * 4
         var data = Data(count: bytesPerRow * height)
         let drawn = data.withUnsafeMutableBytes { buffer -> Bool in
@@ -79,6 +88,7 @@ package nonisolated enum OCRServicePixels {
                   let context = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: bytesPerRow, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }

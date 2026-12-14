@@ -1096,18 +1096,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             stack.addArrangedSubview(sectionHeader(L("Translation")))
             stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
-            let translationProviderPopup = NSPopUpButton()
-            translationProviderPopup.addItems(withTitles: [
-                L("Apple (on-device)"),
-                L("Google Translate"),
-            ])
-            translationProviderPopup.selectItem(at: TranslationService.provider == .apple ? 0 : 1)
-            translationProviderPopup.target = self
-            translationProviderPopup.action = #selector(translationProviderChanged(_:))
-            stack.addArrangedSubview(labeledRow(L("Engine:"), controls: [translationProviderPopup]))
-            stack.setCustomSpacing(4, after: stack.arrangedSubviews.last!)
-
-            let providerNote = NSTextField(wrappingLabelWithString: L("Apple translation is faster and works offline. Google Translate supports more languages."))
+            let providerNote = NSTextField(wrappingLabelWithString: L("Translations run on-device with Apple Translation (Chinese or Vietnamese to English, English to Simplified Chinese). Pairs without an installed language pack use Google Translate."))
             providerNote.font = NSFont.systemFont(ofSize: 10)
             providerNote.textColor = .secondaryLabelColor
             stack.addArrangedSubview(indented(providerNote))
@@ -3645,10 +3634,6 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let custom = menuBarIconModePopup.indexOfSelectedItem == 1
         menuBarIconSymbolField.isEnabled = custom
         menuBarIconPresetPopup.isEnabled = custom
-    }
-
-    @objc private func translationProviderChanged(_ sender: NSPopUpButton) {
-        TranslationService.provider = sender.indexOfSelectedItem == 0 ? .apple : .google
     }
 
     @objc private func openTranslationSettings() {
