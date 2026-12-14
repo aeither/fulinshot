@@ -112,6 +112,10 @@ class HotkeyManager {
 
     private init() {}
 
+    /// FulinShot keeps only three global shortcuts; the other slots stay in the enum
+    /// (their callbacks are still wired) but are never registered with the system.
+    static let activeSlots: [HotkeySlot] = [.captureArea, .recordArea, .captureOCR]
+
     /// Register a callback for a hotkey slot. Reads keyCode/modifiers from UserDefaults.
     func register(slot: HotkeySlot, callback: @escaping () -> Void) {
         callbacks[slot] = callback
@@ -122,7 +126,7 @@ class HotkeyManager {
             hotKeyRefs[slot] = nil
         }
 
-        guard !isSuspended else { return }
+        guard !isSuspended, Self.activeSlots.contains(slot) else { return }
         let (keyCode, modifiers) = Self.readHotkey(for: slot)
         guard modifiers != 0 || Self.isFunctionKey(keyCode) else { return }  // no modifiers = disabled (unless function key)
 

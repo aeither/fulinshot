@@ -876,29 +876,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        for itemID in CaptureMenuItemID.orderedItems() {
-            menu.addItem(makeCaptureMenuItem(itemID))
-        }
-
-        // Capture Delay submenu
-        let delayItem = NSMenuItem(title: L("Capture Delay"), action: nil, keyEquivalent: "")
-        delayItem.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
-        delayItem.keepImageVisible()
-        let delaySubmenu = NSMenu()
-        delaySubmenu.autoenablesItems = false
-        let currentDelay = UserDefaults.standard.integer(forKey: "captureDelaySeconds")
-        for seconds in [0, 3, 5, 10, 30] {
-            let title = seconds == 0 ? L("None") : String(format: L("%d seconds"), seconds)
-            let item = NSMenuItem(title: title, action: #selector(setDelaySeconds(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = seconds
-            item.state = seconds == currentDelay ? .on : .off
-            delaySubmenu.addItem(item)
-        }
-        delayItem.submenu = delaySubmenu
-        menu.addItem(delayItem)
-
-        menu.addItem(NSMenuItem.separator())
+        // Kept deliberately short: capture, OCR, record, recent captures.
+        menu.addItem(makeCaptureMenuItem(.captureArea))
+        menu.addItem(makeCaptureMenuItem(.captureOCR))
 
         let recordAreaItem = NSMenuItem(title: L("Record Area"), action: #selector(recordArea), keyEquivalent: "")
         recordAreaItem.target = self
@@ -907,23 +887,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyManager.applyMenuShortcut(for: .recordArea, to: recordAreaItem)
         menu.addItem(recordAreaItem)
 
-        let recordGIFItem = NSMenuItem(title: "\(L("Record")) \(L("GIF"))", action: #selector(recordGIF), keyEquivalent: "")
-        recordGIFItem.target = self
-        recordGIFItem.image = NSImage(systemSymbolName: "photo.stack", accessibilityDescription: nil)
-        recordGIFItem.keepImageVisible()
-        HotkeyManager.applyMenuShortcut(for: .recordGIF, to: recordGIFItem)
-        menu.addItem(recordGIFItem)
-
-        let recordScreenItem = NSMenuItem(title: L("Record Screen"), action: #selector(recordFullScreen), keyEquivalent: "")
-        recordScreenItem.target = self
-        recordScreenItem.image = NSImage(systemSymbolName: "menubar.dock.rectangle", accessibilityDescription: nil)
-        recordScreenItem.keepImageVisible()
-        HotkeyManager.applyMenuShortcut(for: .recordScreen, to: recordScreenItem)
-        menu.addItem(recordScreenItem)
-
         menu.addItem(NSMenuItem.separator())
 
-        // Recent Captures submenu
         let historyItem = NSMenuItem(title: L("Recent Captures"), action: nil, keyEquivalent: "")
         historyItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         let historySubmenu = NSMenu()
@@ -932,61 +897,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         self.historyMenu = historySubmenu
         menu.addItem(historyItem)
 
-        let historyOverlayItem = NSMenuItem(title: L("Show History Panel"), action: #selector(showHistoryOverlay), keyEquivalent: "")
-        historyOverlayItem.target = self
-        historyOverlayItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
-        HotkeyManager.applyMenuShortcut(for: .historyOverlay, to: historyOverlayItem)
-        menu.addItem(historyOverlayItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let openImageItem = NSMenuItem(title: L("Open Image..."), action: #selector(openImageFromMenu), keyEquivalent: "")
-        openImageItem.target = self
-        openImageItem.image = NSImage(systemSymbolName: "photo.on.rectangle.angled", accessibilityDescription: nil)
-        menu.addItem(openImageItem)
-
-        let openVideoItem = NSMenuItem(title: L("Open Video..."), action: #selector(openVideoFromMenu), keyEquivalent: "")
-        openVideoItem.target = self
-        openVideoItem.image = NSImage(systemSymbolName: "film", accessibilityDescription: nil)
-        menu.addItem(openVideoItem)
-
-        let recordingsItem = NSMenuItem(title: L("Show Recordings in Finder"),
-            action: #selector(showRecordingsInFinder), keyEquivalent: "")
-        recordingsItem.target = self
-        recordingsItem.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        menu.addItem(recordingsItem)
-
-        let pasteImageItem = NSMenuItem(title: L("Open from Clipboard"), action: #selector(openImageFromClipboard), keyEquivalent: "")
-        pasteImageItem.target = self
-        pasteImageItem.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-        HotkeyManager.applyMenuShortcut(for: .openFromClipboard, to: pasteImageItem)
-        menu.addItem(pasteImageItem)
-
-        let pinClipboardTitle = L("Pin from Clipboard")
-        let pinClipboardItem = NSMenuItem(title: pinClipboardTitle, action: #selector(pinFromClipboard), keyEquivalent: "")
-        pinClipboardItem.target = self
-        pinClipboardItem.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: pinClipboardTitle)
-        HotkeyManager.applyMenuShortcut(for: .pinFromClipboard, to: pinClipboardItem)
-        menu.addItem(pinClipboardItem)
-
         menu.addItem(NSMenuItem.separator())
 
         let prefsItem = NSMenuItem(title: L("Settings..."), action: #selector(openSettings), keyEquivalent: ",")
         prefsItem.target = self
-        prefsItem.image = NSImage(systemSymbolName: "gear", accessibilityDescription: nil)
         menu.addItem(prefsItem)
-
-        menu.addItem(NSMenuItem.separator())
 
         let quitItem = NSMenuItem(title: L("Quit FulinShot"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
-
-        // While the menu is open, ⌘V opens the clipboard image and ⌘O opens a
-        // file, unless the user gave those items a global shortcut of their own
-        // or another item already claims the chord.
-        Self.applyDefaultMenuKeyEquivalent("v", to: pasteImageItem, in: menu)
-        Self.applyDefaultMenuKeyEquivalent("o", to: openImageItem, in: menu)
 
         menu.delegate = self  // menuWillOpen dismisses any modal + prewarms capture
         statusBarMenu = menu
