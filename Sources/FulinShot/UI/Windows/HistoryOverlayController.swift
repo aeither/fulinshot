@@ -201,12 +201,12 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
             return
         }
 
-        // Fall back to flattened image (old entries or missing files) — beautify already baked in
+        // Fall back to flattened image (old entries or missing files)
         guard let image = ScreenshotHistory.shared.loadImage(for: entry) else { return }
         dismiss()
         let entryID = entry.id
         DispatchQueue.main.async {
-            DetachedEditorWindowController.open(image: image, historyEntryID: entryID, disableBeautify: true)
+            DetachedEditorWindowController.open(image: image, historyEntryID: entryID)
         }
     }
 
@@ -242,14 +242,6 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
             suggestedFilename: "\(base).\(ImageEncoder.fileExtension)",
             panelLevel: .floating
         )
-    }
-
-    func uploadEntry(index: Int) {
-        let entries = ScreenshotHistory.shared.entries
-        guard index >= 0, index < entries.count else { return }
-        guard let image = ScreenshotHistory.shared.loadImage(for: entries[index]) else { return }
-        dismiss()
-        (NSApp.delegate as? AppDelegate)?.uploadImage(image)
     }
 
     func runOCR(index: Int) {
@@ -320,10 +312,6 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
         pinItem.tag = globalIndex
         menu.addItem(pinItem)
 
-        let uploadItem = ImageContextMenu.item(title: L("Upload"), symbolName: "icloud.and.arrow.up", action: #selector(contextUpload(_:)), target: self)
-        uploadItem.tag = globalIndex
-        menu.addItem(uploadItem)
-
         let qlItem = ImageContextMenu.item(title: L("Quick Look"), symbolName: "eye", action: #selector(contextQuickLook(_:)), target: self, keyEquivalent: " ")
         qlItem.keyEquivalentModifierMask = []
         qlItem.tag = globalIndex
@@ -359,7 +347,6 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
     @objc private func contextSave(_ sender: NSMenuItem) { saveToFile(index: sender.tag) }
     @objc private func contextOpenEditor(_ sender: NSMenuItem) { openInEditor(index: sender.tag) }
     @objc private func contextPin(_ sender: NSMenuItem) { pinToScreen(index: sender.tag) }
-    @objc private func contextUpload(_ sender: NSMenuItem) { uploadEntry(index: sender.tag) }
     @objc private func contextQuickLook(_ sender: NSMenuItem) { quickLook(index: sender.tag) }
     @objc private func contextOCR(_ sender: NSMenuItem) { runOCR(index: sender.tag) }
     @objc private func contextDelete(_ sender: NSMenuItem) { deleteEntry(index: sender.tag) }

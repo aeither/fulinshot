@@ -103,11 +103,6 @@ final class OverlayAutoSelectionTests: XCTestCase {
             anchorSelect(quick, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 200, y: 150))
             XCTAssertEqual(quickDelegate.quickSaveRequests, 1)
 
-            let (scroll, scrollDelegate) = makeOverlay()
-            scroll.autoScrollCaptureMode = true
-            anchorSelect(scroll, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 200, y: 150))
-            XCTAssertEqual(scrollDelegate.scrollCaptureRects, [scroll.selectionRect])
-
             let (add, addDelegate) = makeOverlay()
             add.autoConfirmMode = true
             anchorSelect(add, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 200, y: 150))
@@ -250,14 +245,12 @@ final class RecordingOverlayDelegate: OverlayViewDelegate {
     var confirms = 0
     var cancels = 0
     var enterRecordingRequests = 0
-    var scrollCaptureRects: [NSRect] = []
 
     func overlayViewDidRequestOCR() { ocrRequests += 1 }
     func overlayViewDidRequestQuickSave() { quickSaveRequests += 1 }
     func overlayViewDidConfirm() { confirms += 1 }
     func overlayViewDidCancel() { cancels += 1 }
     func overlayViewDidRequestEnterRecordingMode() { enterRecordingRequests += 1 }
-    func overlayViewDidRequestScrollCapture(rect: NSRect) { scrollCaptureRects.append(rect) }
 
     func overlayViewDidFinishSelection(_ rect: NSRect) {}
     func overlayViewSelectionDidChange(_ rect: NSRect) {}
@@ -265,14 +258,11 @@ final class RecordingOverlayDelegate: OverlayViewDelegate {
     func overlayViewDidRequestSaveAs() {}
     func overlayViewDidRequestPin() {}
     func overlayViewDidRequestFileSave() {}
-    func overlayViewDidRequestUpload() {}
     func overlayViewDidRequestShare(anchorView: NSView?) {}
     func overlayViewDidRequestRemoveBackground() {}
     func overlayViewDidRequestStartRecording(rect: NSRect) {}
     func overlayViewDidRequestStopRecording() {}
     func overlayViewDidRequestDetach() {}
-    func overlayViewDidRequestStopScrollCapture() {}
-    func overlayViewDidRequestCancelScrollCapture() {}
     func overlayViewDidRequestToggleAutoScroll() {}
     func overlayViewDidRequestAccessibilityPermission() {}
     func overlayViewDidRequestInputMonitoringPermission() {}

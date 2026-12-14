@@ -27,12 +27,9 @@ enum ToolShortcutManager {
         case adjustSelection
         case openInEditor
         case pin
-        case upload
         case copy
         case save
         case ocr
-        case scrollCapture
-        case beautify
         case invertColors
         case removeBackground
         case translate
@@ -58,12 +55,9 @@ enum ToolShortcutManager {
             case .adjustSelection: return L("Auto-Adjust Selection")
             case .openInEditor: return L("Open in Editor")
             case .pin: return L("Pin")
-            case .upload: return L("Upload")
             case .copy: return L("Copy")
             case .save: return L("Save")
             case .ocr: return L("OCR & QR")
-            case .scrollCapture: return L("Scroll Capture")
-            case .beautify: return L("Beautify")
             case .invertColors: return L("Invert Colors")
             case .removeBackground: return L("Remove Background")
             case .translate: return L("Translate")
@@ -91,12 +85,9 @@ enum ToolShortcutManager {
             case .adjustSelection: return "s"
             case .openInEditor: return "e"
             case .pin: return "f"
-            case .upload: return "u"
             case .copy: return ""
             case .save: return ""
             case .ocr: return ""
-            case .scrollCapture: return ""
-            case .beautify: return ""
             case .invertColors: return ""
             case .removeBackground: return ""
             case .translate: return ""
@@ -158,12 +149,9 @@ enum ToolShortcutManager {
             case .adjustSelection: lookup[k] = .adjustSelection
             case .openInEditor: lookup[k] = .detach
             case .pin: lookup[k] = .pin
-            case .upload: lookup[k] = .upload
             case .copy: lookup[k] = .copy
             case .save: lookup[k] = .save
             case .ocr: lookup[k] = .ocr
-            case .scrollCapture: lookup[k] = .scrollCapture
-            case .beautify: lookup[k] = .beautify
             case .invertColors: lookup[k] = .invertColors
             case .removeBackground: lookup[k] = .removeBackground
             case .translate: lookup[k] = .translate
@@ -205,12 +193,9 @@ enum ToolShortcutManager {
             }
         case .detach: action = .openInEditor
         case .pin: action = .pin
-        case .upload: action = .upload
         case .copy: action = .copy
         case .save: action = .save
         case .ocr: action = .ocr
-        case .scrollCapture: action = .scrollCapture
-        case .beautify: action = .beautify
         case .invertColors: action = .invertColors
         case .removeBackground: action = .removeBackground
         case .translate: action = .translate

@@ -34,7 +34,7 @@ struct PinSource: Equatable {
     /// The captured region, in global AppKit screen coordinates.
     var rect: NSRect
     /// Where that region sits inside the pinned image when it is larger than
-    /// the region (beautify). Nil centers the image on the region.
+    /// the region. Nil centers the image on the region.
     var contentOrigin: NSPoint? = nil
 }
 

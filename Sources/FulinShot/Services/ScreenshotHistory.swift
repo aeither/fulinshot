@@ -132,7 +132,7 @@ final class ScreenshotHistory {
     private func save(_ record: HistoryRecord, snapshot: HistoryImageSnapshot, maximum: Int,
                       completion: ((Bool) -> Void)?) throws {
         let bytes = snapshot.retainedBytes
-        // One oversized scroll capture may save by itself. Never retain an
+        // One oversized capture may save by itself. Never retain an
         // unbounded burst of additional snapshots while that save is pending.
         guard pendingSaves == 0 || bytes <= maximumPendingBytes - pendingSnapshotBytes else {
             throw saveQueueBusyError()
@@ -283,7 +283,6 @@ final class ScreenshotHistory {
         let editState: CaptureEditState?
         if hasEditState {
             guard let restored = loadEditState(for: entry) else { return nil }
-            if restored.customBeautifyBackgroundPNG != nil && restored.customBeautifyBackground == nil { return nil }
             editState = restored
         } else { editState = nil }
         return EditableCapture(rawImage: rawImage, annotations: annotations, editState: editState)

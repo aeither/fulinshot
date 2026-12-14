@@ -2,7 +2,7 @@ import CoreGraphics
 import Darwin
 
 /// `CGWindowListCreateImage` is unavailable at compile time for macOS 15+ targets but still works at
-/// runtime. Upstream relies on it for the instant (no-stream) capture and scroll-capture frame grabs,
+/// runtime. Upstream relies on it for the instant (no-stream) capture frame grabs,
 /// so it is resolved dynamically. Replace with ScreenCaptureKit if Apple removes the symbol.
 nonisolated enum LegacyWindowCapture {
     private typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?

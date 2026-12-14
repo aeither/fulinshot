@@ -190,16 +190,12 @@ private final class RecordingSetupDelegate: OverlayViewDelegate {
     func overlayViewDidRequestPin() {}
     func overlayViewDidRequestOCR() {}
     func overlayViewDidRequestFileSave() {}
-    func overlayViewDidRequestUpload() {}
     func overlayViewDidRequestShare(anchorView: NSView?) {}
     func overlayViewDidRequestRemoveBackground() {}
     func overlayViewDidRequestEnterRecordingMode() {}
     func overlayViewDidRequestStartRecording(rect: NSRect) {}
     func overlayViewDidRequestStopRecording() {}
     func overlayViewDidRequestDetach() {}
-    func overlayViewDidRequestScrollCapture(rect: NSRect) {}
-    func overlayViewDidRequestStopScrollCapture() {}
-    func overlayViewDidRequestCancelScrollCapture() {}
     func overlayViewDidRequestToggleAutoScroll() {}
     func overlayViewDidRequestAccessibilityPermission() {}
     func overlayViewDidBeginSelection() {}

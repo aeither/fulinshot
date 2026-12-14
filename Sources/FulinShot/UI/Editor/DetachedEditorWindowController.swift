@@ -34,7 +34,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     private var lastSavedUndoState: UUID?
     private var contentRevision: UInt64 = 0
     private var newestHistorySaveRevision: UInt64 = 0
-    /// Snapshot of the post-processing (beautify/effects) state when last saved.
+    /// Snapshot of the post-processing (effects) state when last saved.
     /// Compared by value (Equatable) rather than via re-serialized bytes — the old
     /// string signature re-encoded PNGs / float JSON, which was unstable and caused
     /// spurious "Save changes?" prompts on close with no edits.
@@ -42,8 +42,6 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     /// True if the image has never been output (copied, saved, etc.) — closing would lose the capture.
     /// Set to false on first output action. Editors opened from files start false.
     private var screenshotNeverOutput: Bool = true
-    /// When true, force beautify off on open (image already has beautify baked in).
-    private var disableBeautifyOnOpen: Bool = false
     private var initialEditState: CaptureEditState?
     /// The output captured when a drag-out started; recorded only if a destination accepts it.
     private var pendingDragSave: HistorySave?
@@ -71,9 +69,6 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     private var hooks = Hooks()
 
     /// Open an editor window with the given image (typically from captureSelectedRegion).
-    /// When `disableBeautify` is true, beautify starts off regardless of UserDefaults
-    /// (used when the image already has beautify baked in).
-    ///
     /// `tool`, `color`, and `strokeWidth` are nil by default — when nil, the new
     /// EditorView keeps whatever its property initializers loaded from
     /// UserDefaults (the user's last-used choices). Pass explicit values only
@@ -81,12 +76,11 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     /// here: writing `view.currentTool = .arrow` triggers the didSet that
     /// persists "arrow" globally, wiping the user's last-tool memory across
     /// the whole app.
-    static func open(image: NSImage, tool: AnnotationTool? = nil, color: NSColor? = nil, strokeWidth: CGFloat? = nil, annotations: [Annotation] = [], historyEntryID: String? = nil, fromCapture: Bool = false, disableBeautify: Bool = false, editState: CaptureEditState? = nil, projectURL: URL? = nil, hooks: Hooks = Hooks()) {
+    static func open(image: NSImage, tool: AnnotationTool? = nil, color: NSColor? = nil, strokeWidth: CGFloat? = nil, annotations: [Annotation] = [], historyEntryID: String? = nil, fromCapture: Bool = false, editState: CaptureEditState? = nil, projectURL: URL? = nil, hooks: Hooks = Hooks()) {
         let controller = DetachedEditorWindowController()
         controller.projectURL = projectURL
         controller.historyEntryID = historyEntryID
         controller.hooks = hooks
-        controller.disableBeautifyOnOpen = disableBeautify
         controller.initialEditState = editState
         // Only warn about unsaved capture if the image came from a live capture (not a file on disk)
         controller.screenshotNeverOutput = fromCapture && historyEntryID == nil
@@ -146,9 +140,6 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         if let tool = tool { view.currentTool = tool }
         if let color = color { view.currentColor = color }
         if let strokeWidth = strokeWidth { view.currentStrokeWidth = strokeWidth }
-        if disableBeautifyOnOpen {
-            view.beautifyEnabled = false
-        }
 
         // NSScrollView for native zoom/pan/centering.
         // The scroll view is inset from the top by the top bar height (32pt) so the
@@ -228,12 +219,6 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         if let editState = initialEditState {
             view.applyCaptureEditState(editState)
         }
-
-        // Settle any deferred state before snapshotting the clean baseline, so a
-        // later draw can't mutate it and trigger a spurious "Save changes?" on
-        // close. (The custom beautify background used to lazy-load inside the
-        // beautifyConfig getter on first draw.)
-        view.ensureCustomBeautifyBackgroundLoaded()
 
         // Snapshot the clean baseline for unsaved-changes detection.
         captureCleanBaseline(view)
@@ -495,8 +480,8 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
 
         // Only warn when the user actually changed something since the editor's
         // clean baseline (captured at open, after existing annotations + edit
-        // state were applied). Annotation/image edits change the undo identity; beautify
-        // and effects changes show up in the edit state, compared by value. We do
+        // state were applied). Annotation/image edits change the undo identity; effects
+        // changes show up in the edit state, compared by value. We do
         // NOT byte-compare re-serialized state — that was unstable (re-encoded
         // PNGs / float JSON) and nagged on a pristine close. Same rule whether or
         // not the entry is linked to history.
@@ -638,7 +623,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     // MARK: - Drag out (#514)
 
     /// Snapshot the output for a drag from the top-bar handle. Like Copy, the
-    /// image includes annotations, effects and beautify as they are right now.
+    /// image includes annotations and effects as they are right now.
     private func beginDragOut() -> NSImage? {
         overlayView?.commitTextFieldIfNeeded()
         guard let save = captureHistorySave() else { return nil }
@@ -675,14 +660,11 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         )
     }
 
-    /// Apply image effects and beautify to the captured image.
+    /// Apply image effects to the captured image.
     private func applyPostProcessing(_ image: NSImage) -> NSImage {
         var result = image
         if let view = overlayView, view.effectsActive {
             result = ImageEffects.apply(to: result, config: view.effectsConfig)
-        }
-        if let view = overlayView, view.beautifyEnabled {
-            result = BeautifyRenderer.render(image: result, config: view.beautifyConfig)
         }
         return result
     }
@@ -794,13 +776,6 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
         }
     }
 
-    func overlayViewDidRequestUpload() {
-        guard let save = captureHistorySave() else { return }
-        playCopySound()
-        (NSApp.delegate as? AppDelegate)?.uploadImage(save.image)
-        autoSaveToHistoryIfNeeded(save)
-    }
-
     func overlayViewDidRequestShare(anchorView: NSView?) {
         guard let save = captureHistorySave(), let imageData = ImageEncoder.encode(save.image) else { return }
         let tempURL = TmpScratchDirectory.makeURL(filename: FilenameFormatter.defaultImageFilename())
@@ -846,10 +821,6 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
     func overlayViewDidRequestStartRecording(rect: NSRect) {}
     func overlayViewDidRequestStopRecording() {}
     func overlayViewDidRequestDetach() {}
-    func overlayViewDidRequestScrollCapture(rect: NSRect) {}
-    func overlayViewDidRequestStopScrollCapture() {}
-    func overlayViewDidRequestCancelScrollCapture() {}
-    func overlayViewDidRequestToggleAutoScroll() {}
     func overlayViewDidRequestAccessibilityPermission() {}
     func overlayViewDidRequestInputMonitoringPermission() {}
     func overlayViewDidChangeSnapMode() {}  // Not applicable in editor mode
@@ -957,13 +928,8 @@ private class AddCaptureOverlayHandler: NSObject, OverlayWindowControllerDelegat
         onCapture?(image)
     }
     func overlayDidRequestOCR(_ controller: OverlayWindowController, result: OCRScanResult, image: NSImage?) {}
-    func overlayDidRequestUpload(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?) {}
     func overlayDidRequestStartRecording(_ controller: OverlayWindowController, rect: NSRect, screen: NSScreen) {}
     func overlayDidRequestStopRecording(_ controller: OverlayWindowController) {}
-    func overlayDidRequestScrollCapture(_ controller: OverlayWindowController, rect: NSRect, screen: NSScreen) {}
-    func overlayDidRequestStopScrollCapture(_ controller: OverlayWindowController) {}
-    func overlayDidRequestCancelScrollCapture(_ controller: OverlayWindowController) {}
-    func overlayDidRequestToggleAutoScroll(_ controller: OverlayWindowController) {}
     func overlayDidRequestAccessibilityPermission(_ controller: OverlayWindowController) {}
     func overlayDidRequestInputMonitoringPermission(_ controller: OverlayWindowController) {}
     func overlayDidBeginSelection(_ controller: OverlayWindowController) {

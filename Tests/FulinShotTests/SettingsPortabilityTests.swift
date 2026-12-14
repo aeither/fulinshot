@@ -51,11 +51,6 @@ final class SettingsPortabilityTests: XCTestCase {
         }
     }
 
-    func testUploadHistoryAndAccountEmailStayLocal() {
-        XCTAssertFalse(SettingsPortability.isPortable("imgbbUploads"), "upload history includes delete URLs")
-        XCTAssertFalse(SettingsPortability.isPortable("gdriveUserEmail"), "account email is PII")
-    }
-
     // MARK: - System keys are filtered out
 
     func testSystemInjectedKeysAreNotPortable() {

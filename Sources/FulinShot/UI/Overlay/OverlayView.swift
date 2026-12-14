@@ -14,17 +14,12 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidRequestOCR()
     func overlayViewDidRequestQuickSave()
     func overlayViewDidRequestFileSave()
-    func overlayViewDidRequestUpload()
     func overlayViewDidRequestShare(anchorView: NSView?)
     func overlayViewDidRequestRemoveBackground()
     func overlayViewDidRequestEnterRecordingMode()
     func overlayViewDidRequestStartRecording(rect: NSRect)
     func overlayViewDidRequestStopRecording()
     func overlayViewDidRequestDetach()
-    func overlayViewDidRequestScrollCapture(rect: NSRect)
-    func overlayViewDidRequestStopScrollCapture()
-    func overlayViewDidRequestCancelScrollCapture()
-    func overlayViewDidRequestToggleAutoScroll()
     func overlayViewDidRequestAccessibilityPermission()
     func overlayViewDidRequestInputMonitoringPermission()
     func overlayViewDidBeginSelection()
@@ -37,9 +32,6 @@ protocol OverlayViewDelegate: AnyObject {
 
 extension OverlayViewDelegate {
     func overlayViewDidRequestRestoreLastSelection() {}
-    /// ⌘C during scroll capture: stop and put the stitched image on the
-    /// clipboard whatever the capture mode. Plain Stop by default.
-    func overlayViewDidRequestCopyScrollCapture() { overlayViewDidRequestStopScrollCapture() }
 }
 
 /// An entry in the undo/redo history.
@@ -86,8 +78,6 @@ struct OverlayEditorState {
     var currentMarkerSize: CGFloat
     var currentNumberSize: CGFloat
     var numberCounter: Int
-    var beautifyEnabled: Bool
-    var beautifyStyleIndex: Int
     var effectsPreset: ImageEffectPreset
     var effectsBrightness: Float
     var effectsContrast: Float
@@ -103,10 +93,10 @@ class OverlayView: NSView {
     var timingMark: ((String) -> Void)?
 
     override var isOpaque: Bool {
-        !usesExternalScreenshotPreview && screenshotImage != nil && !isScrollCapturing && !isRecording && !isEditorMode
+        !usesExternalScreenshotPreview && screenshotImage != nil && !isRecording && !isEditorMode
     }
 
-    /// When true, hides overlay-only toolbar buttons (record, delay, cancel, move, scroll capture).
+    /// When true, hides overlay-only toolbar buttons (record, delay, cancel, move).
     /// Override point for subclasses. EditorView returns true.
     var isEditorMode: Bool { false }
     /// When true, NSScrollView handles zoom/pan/centering. Coordinate transforms become identity.
@@ -119,13 +109,6 @@ class OverlayView: NSView {
             cachedCompositedImage = nil
             cachedEffectsScreenshot = nil
             cachedOpaqueRect = nil
-            // Load the custom beautify background at session start. reset() only
-            // runs at session teardown, so the FIRST capture of a freshly-created
-            // pooled controller would otherwise render with no custom background
-            // (and fall through to a gradient) if beautify was left on with the
-            // custom-image style. The beautifyConfig getter is now side-effect-free,
-            // so this must be done eagerly. Idempotent.
-            if screenshotImage != nil { ensureCustomBeautifyBackgroundLoaded() }
             if captureSourceImage != nil {
                 captureSourceImage = screenshotImage
             }
@@ -313,7 +296,7 @@ class OverlayView: NSView {
     private var hasChosenCaptureTool = false
     private var startsInSelectionMoveMode: Bool {
         moveModeEnabledForCapture && !hasChosenCaptureTool
-            && !isEditorMode && !isRecording && !isScrollCapturing
+            && !isEditorMode && !isRecording
     }
     var currentTool: AnnotationTool = {
         OverlayView.initialTool
@@ -508,84 +491,6 @@ class OverlayView: NSView {
     private var preSelectionPresetButton: PreSelectionPresetButton?
     private var preSelectionPresetButtonRect: NSRect = .zero
 
-    // Beautify
-    var beautifyEnabled: Bool = UserDefaults.standard.bool(forKey: "beautifyEnabled")
-    var beautifyStyleIndex: Int = UserDefaults.standard.integer(
-        forKey: "beautifyStyleIndex")
-    var beautifyMode: BeautifyMode =
-        BeautifyMode(rawValue: UserDefaults.standard.integer(forKey: "beautifyMode")) ?? .window
-    var beautifyPadding: CGFloat = {
-        let v = UserDefaults.standard.object(forKey: "beautifyPadding") as? Double
-        return v != nil ? CGFloat(v!) : 48
-    }()
-    var beautifyCornerRadius: CGFloat = {
-        let v = UserDefaults.standard.object(forKey: "beautifyCornerRadius") as? Double
-        return v != nil ? CGFloat(v!) : 10
-    }()
-    var beautifyShadowRadius: CGFloat = {
-        let v = UserDefaults.standard.object(forKey: "beautifyShadowRadius") as? Double
-        return v != nil ? CGFloat(v!) : 20
-    }()
-    /// Missing key stays on, so an existing beautify keeps its fill.
-    var beautifyBackgroundEnabled: Bool = {
-        guard UserDefaults.standard.object(forKey: "beautifyBackgroundEnabled") != nil else { return true }
-        return UserDefaults.standard.bool(forKey: "beautifyBackgroundEnabled")
-    }()
-    private(set) var beautifyBgRadius: CGFloat = {
-        let v = UserDefaults.standard.object(forKey: "beautifyBgRadius") as? Double
-        return v != nil ? CGFloat(v!) : 8
-    }()
-
-    var customBeautifyBackground: NSImage? {
-        didSet { cachedBeautifyBgCGImage = nil }
-    }
-    var beautifyBackgroundBlur: CGFloat = UserDefaults.standard.object(forKey: "beautifyBgBlur") as? CGFloat ?? 0 {
-        didSet {
-            cachedBeautifyBgCGImage = nil
-            prepareBeautifyBackgroundCache()
-        }
-    }
-    private var cachedBeautifyBgCGImage: CGImage?
-
-    func prepareBeautifyBackgroundCache() {
-        guard let bg = customBeautifyBackground else { return }
-        var cfg = BeautifyConfig(customBackgroundImage: bg, backgroundBlur: beautifyBackgroundBlur)
-        cfg.prepareBackgroundCache()
-        cachedBeautifyBgCGImage = cfg.cachedBackgroundCGImage
-    }
-
-    /// Load the custom beautify background from UserDefaults if the custom style
-    /// is selected but the image isn't in memory yet. MUST be called explicitly
-    /// (not from the `beautifyConfig` getter) — a getter that mutates state caused
-    /// the editor's "Save changes?" prompt to fire on reopen even with no edits,
-    /// because the lazy load changed `customBeautifyBackground` after the editor's
-    /// clean-state signature was captured. Safe to call repeatedly.
-    func ensureCustomBeautifyBackgroundLoaded() {
-        guard beautifyStyleIndex == -1, customBeautifyBackground == nil else { return }
-        if let data = UserDefaults.standard.data(forKey: "beautifyCustomBgImageData"),
-           let img = NSImage(data: data) {
-            customBeautifyBackground = img
-            prepareBeautifyBackgroundCache()
-        }
-    }
-
-    var beautifyConfig: BeautifyConfig {
-        return BeautifyConfig(
-            mode: beautifyMode,
-            styleIndex: beautifyStyleIndex,
-            padding: beautifyPadding,
-            cornerRadius: beautifyCornerRadius,
-            shadowRadius: beautifyShadowRadius,
-            bgRadius: 0,
-            isWindowSnap: selectionIsWindowSnap,
-            customBackgroundImage: beautifyStyleIndex == -1 ? customBeautifyBackground : nil,
-            backgroundBlur: beautifyBackgroundBlur,
-            backgroundEnabled: beautifyBackgroundEnabled,
-            cachedBackgroundCGImage: beautifyStyleIndex == -1 ? cachedBeautifyBgCGImage : nil
-        )
-    }
-
-    var showBeautifyInOptionsRow: Bool = false
 
     // Image effects
     var effectsPreset: ImageEffectPreset =
@@ -624,11 +529,6 @@ class OverlayView: NSView {
     // Color picker target
     enum ColorPickerTarget { case drawColor, textBg, textOutline, textGlyphStroke, annotationOutline, loupeOutline }
     private var colorPickerTarget: ColorPickerTarget = .drawColor
-
-    // Beautify toolbar animation
-    private var beautifyToolbarAnimProgress: CGFloat = 1.0  // 0..1, 1 = fully settled
-    private var beautifyToolbarAnimTimer: Timer?
-    private var beautifyToolbarAnimTarget: Bool = false  // target beautify state
 
     // Tool options row (second row below bottom bar)
     var currentMeasureInPoints: Bool = UserDefaults.standard.bool(forKey: "measureInPoints")
@@ -834,7 +734,6 @@ class OverlayView: NSView {
     var autoTranslateOverlayMode: Bool = false  // set by macshot://ocr-translate — OCR + translate + overlay after selection
     var autoTranslateOverlayLang: String?  // target language for autoTranslateOverlayMode (nil = saved default)
     var autoQuickSaveMode: Bool = false  // set by "Quick Capture" menu — quick-saves immediately after selection
-    var autoScrollCaptureMode: Bool = false  // set by "Scroll Capture" menu — triggers scroll capture immediately after selection
     var autoConfirmMode: Bool = false  // set by "Add Capture" — auto-confirms selection (no toolbars, no save)
 
     // Recording session overrides (popover settings — nil means use UserDefaults default)
@@ -842,179 +741,6 @@ class OverlayView: NSView {
     var sessionRecordingOnStop: String?
     var sessionRecordingDelay: Int?
     var sessionHideRecordingHUD: Bool?
-
-    // Scroll capture state
-    var isScrollCapturing: Bool = false
-    var scrollCaptureStripCount: Int = 0
-    var scrollCapturePixelSize: CGSize = .zero
-    var scrollCaptureMaxHeight: Int = 0
-    var scrollCaptureAutoScrolling: Bool = false
-    private var scrollCaptureHUDPanel: ScrollCaptureHUDPanel?
-    private var scrollCaptureMouseTap: CFMachPort?
-    private var scrollCaptureMouseTapSource: CFRunLoopSource?
-    private var scrollCaptureKeyMonitor: Any?
-    private var scrollCaptureLocalKeyMonitor: Any?
-    /// Activate the app visible under the selection rect so the user doesn't need a warmup click.
-    private func activateAppUnderSelection() {
-        guard selectionRect.width > 0, let win = window else { return }
-        // Convert selection center to global screen coords
-        let centerLocal = NSPoint(x: selectionRect.midX, y: selectionRect.midY)
-        let centerScreen = win.convertToScreen(NSRect(origin: centerLocal, size: .zero)).origin
-
-        guard
-            let windowList = CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-            ) as? [[String: Any]]
-        else { return }
-
-        let overlayWindowNumber = win.windowNumber
-        let screenH = NSScreen.screens.first?.frame.height ?? 0
-
-        for info in windowList {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat],
-                let winNum = info[kCGWindowNumber as String] as? Int,
-                let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                winNum != overlayWindowNumber
-            else { continue }
-
-            let cgX = boundsDict["X"] ?? 0
-            let cgY = boundsDict["Y"] ?? 0
-            let cgW = boundsDict["Width"] ?? 0
-            let cgH = boundsDict["Height"] ?? 0
-            let appKitRect = NSRect(x: cgX, y: screenH - cgY - cgH, width: cgW, height: cgH)
-
-            if appKitRect.contains(centerScreen) {
-                NSRunningApplication(processIdentifier: pid)?.activate(options: [])
-                return
-            }
-        }
-    }
-
-    func startScrollCaptureMode() {
-        isScrollCapturing = true
-        updateResolutionBox()  // hide the box during scroll capture
-        scrollCaptureStripCount = 0
-        scrollCapturePixelSize = .zero
-        scrollCaptureAutoScrolling = false
-
-        activateAppUnderSelection()
-        window?.ignoresMouseEvents = true
-
-        // Suppress mouse-moved events via CGEvent tap so hover effects in the
-        // target app don't break stitch detection. Requires Accessibility permission
-        // (checked before entering scroll capture mode).
-        if AXIsProcessTrusted() {
-            let tap = CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                place: .headInsertEventTap,
-                options: .defaultTap,
-                eventsOfInterest: CGEventMask(1 << CGEventType.mouseMoved.rawValue),
-                callback: { _, _, _, _ in nil },
-                userInfo: nil)
-            if let tap = tap {
-                let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-                CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-                CGEvent.tapEnable(tap: tap, enable: true)
-                scrollCaptureMouseTap = tap
-                scrollCaptureMouseTapSource = source
-            }
-        }
-
-        // Key monitors. Global: another app has focus (the page being
-        // scrolled), so only Escape, which never means anything else there.
-        // Local: macshot has focus; Return and ⌘C finish the capture and are
-        // consumed, so ⌘C can't fall through to the overlay's own Copy, which
-        // would copy only the first selected frame and leave the HUD up (#437).
-        let handleScrollKey: (NSEvent, Bool) -> Bool = { [weak self] event, local in
-            guard let self = self, self.isScrollCapturing,
-                  let action = Self.scrollCaptureKeyAction(for: event),
-                  local || action == .cancel else { return false }
-            switch action {
-            case .cancel: self.overlayDelegate?.overlayViewDidRequestCancelScrollCapture()
-            case .stop: self.overlayDelegate?.overlayViewDidRequestStopScrollCapture()
-            case .stopAndCopy: self.overlayDelegate?.overlayViewDidRequestCopyScrollCapture()
-            }
-            return true
-        }
-        scrollCaptureKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-            _ = handleScrollKey(event, false)
-        }
-        scrollCaptureLocalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            handleScrollKey(event, true) ? nil : event
-        }
-
-        // Show real NSPanel-based HUD (receives clicks independently of overlay window)
-        let panel = ScrollCaptureHUDPanel()
-        panel.hudView.onStop = { [weak self] in
-            self?.overlayDelegate?.overlayViewDidRequestStopScrollCapture()
-        }
-        panel.hudView.onToggleAutoScroll = { [weak self] in
-            self?.overlayDelegate?.overlayViewDidRequestToggleAutoScroll()
-        }
-        panel.hudView.update(
-            stripCount: 0, pixelSize: .zero,
-            backingScale: window?.backingScaleFactor ?? 2,
-            maxScrollHeight: scrollCaptureMaxHeight,
-            autoScrolling: scrollCaptureAutoScrolling)
-        if let win = window {
-            panel.position(relativeTo: selectionRect, in: win)
-        }
-        panel.orderFront(nil)
-        scrollCaptureHUDPanel = panel
-
-        needsDisplay = true
-    }
-
-    enum ScrollCaptureKeyAction: Equatable { case cancel, stop, stopAndCopy }
-
-    /// What a key does while a scroll capture runs: Escape cancels, Return or
-    /// Enter stops like the Stop button, ⌘C stops and copies the stitched
-    /// image. Everything else passes through.
-    static func scrollCaptureKeyAction(for event: NSEvent) -> ScrollCaptureKeyAction? {
-        switch event.keyCode {
-        case 53: return .cancel
-        case 36, 76: return KeyboardShortcutMatcher.modifiers(in: event).isEmpty ? .stop : nil
-        default:
-            return KeyboardShortcutMatcher.matches(event, character: "c", modifiers: .command) ? .stopAndCopy : nil
-        }
-    }
-
-    func stopScrollCaptureMode() {
-        isScrollCapturing = false
-        scrollCaptureStripCount = 0
-        scrollCapturePixelSize = .zero
-        scrollCaptureAutoScrolling = false
-
-        if let m = scrollCaptureKeyMonitor { NSEvent.removeMonitor(m); scrollCaptureKeyMonitor = nil }
-        if let m = scrollCaptureLocalKeyMonitor { NSEvent.removeMonitor(m); scrollCaptureLocalKeyMonitor = nil }
-        if let tap = scrollCaptureMouseTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            if let source = scrollCaptureMouseTapSource {
-                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            }
-            scrollCaptureMouseTap = nil
-            scrollCaptureMouseTapSource = nil
-        }
-        scrollCaptureHUDPanel?.close()
-        scrollCaptureHUDPanel = nil
-        window?.ignoresMouseEvents = false
-
-        needsDisplay = true
-    }
-
-    /// Update the scroll capture HUD with new strip count and pixel size.
-    func updateScrollCaptureHUD() {
-        scrollCaptureHUDPanel?.hudView.update(
-            stripCount: scrollCaptureStripCount,
-            pixelSize: scrollCapturePixelSize,
-            backingScale: window?.backingScaleFactor ?? 2,
-            maxScrollHeight: scrollCaptureMaxHeight,
-            autoScrolling: scrollCaptureAutoScrolling)
-        if let win = window {
-            scrollCaptureHUDPanel?.position(relativeTo: selectionRect, in: win)
-        }
-    }
 
     // Capture-target snapping. Preserve the old Boolean preference as a
     // migration fallback for existing users.
@@ -1293,7 +1019,6 @@ class OverlayView: NSView {
 
         // Stamp cursor preview — track in view coords (same as annotations)
         if currentTool == .stamp && currentStampImage != nil && state == .selected && !isRecording
-            && !showBeautifyInOptionsRow
         {
             let canvasStampPt = viewToCanvas(point)
             let hoveringStamp = annotations.reversed().contains {
@@ -1349,7 +1074,7 @@ class OverlayView: NSView {
         }
 
         // Track cursor for loupe live preview (use canvas space for zoom correctness)
-        if state == .selected && currentTool == .loupe && !isRecording && !showBeautifyInOptionsRow {
+        if state == .selected && currentTool == .loupe && !isRecording {
             let canvasPoint = viewToCanvas(point)
             let hoveringLoupe = annotations.reversed().contains {
                 $0.tool == .loupe && $0.hitTest(point: canvasPoint)
@@ -1449,7 +1174,7 @@ class OverlayView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if !isEditorMode && !isScrollCapturing && !isRecording && (state == .idle || state == .selecting) {
+        if !isEditorMode && !isRecording && (state == .idle || state == .selecting) {
             addCursorRect(bounds, cursor: .crosshair)
             if preSelectionPresetButton?.isHidden == false && preSelectionPresetButtonRect.width > 1 {
                 addCursorRect(preSelectionPresetButtonRect, cursor: .arrow)
@@ -1506,8 +1231,8 @@ class OverlayView: NSView {
             return
         }
 
-        // Selection resize handles (overlay only, not during scroll capture)
-        if !isEditorMode && !isScrollCapturing, let handleCursor = resizeHandleCursor(at: point) {
+        // Selection resize handles (overlay only)
+        if !isEditorMode, let handleCursor = resizeHandleCursor(at: point) {
             handleCursor.set()
             return
         }
@@ -1861,7 +1586,7 @@ class OverlayView: NSView {
     /// recording SETUP (isRecording true). When recording actually starts the
     /// overlay is dismissed, so no separate gate is needed for that.
     func shouldShowResolutionBox() -> Bool {
-        state == .selected && !isScrollCapturing && !isEditorMode
+        state == .selected && !isEditorMode
             && selectionRect.width > 1 && selectionRect.height > 1
     }
 
@@ -1872,7 +1597,7 @@ class OverlayView: NSView {
     func applyEditorTransform(to context: NSGraphicsContext) {}
 
     /// Override to control whether selection resize handles are active. Base returns true when not in editor mode or scroll capturing.
-    func shouldAllowSelectionResize() -> Bool { !isEditorMode && !isScrollCapturing }
+    func shouldAllowSelectionResize() -> Bool { !isEditorMode }
 
     /// Override to control whether a new selection can be started. Base returns true when not recording and not in editor mode.
     func shouldAllowNewSelection() -> Bool { !isRecording && !isEditorMode }
@@ -1907,10 +1632,6 @@ class OverlayView: NSView {
         // selectionRect stays at (0, 0, imgW, imgH) — annotations always use image-relative coords.
         if isEditorMode {
             drawEditorBackground(context: context)
-        } else if isScrollCapturing {
-            // During scroll capture: make the entire window transparent so the user sees
-            // live screen content everywhere (not just inside the selection).
-            context.cgContext.clear(bounds)
         } else if !isRecording {
             if let image = screenshotImage {
                 // Screenshot ready — draw it with dark overlay
@@ -1975,23 +1696,15 @@ class OverlayView: NSView {
 
         // Draw clear selection region
         if state != .idle && selectionRect.width >= 1 && selectionRect.height >= 1 {
-            // During scroll capture: punch a fully-transparent hole so the live screen
-            // content underneath shows through the overlay window.
-            if isScrollCapturing {
-                context.saveGraphicsState()
-                context.cgContext.clear(selectionRect)
-                context.restoreGraphicsState()
-            }
-
             // Draw screenshot clipped to selection (image never bleeds outside).
             // In editor mode this is already handled by the detached draw block above.
             if shouldClipSelectionImage() {
                 context.saveGraphicsState()
                 NSBezierPath(rect: selectionRect).setClip()
-                if !isScrollCapturing, !isRecording, usesExternalScreenshotPreview, zoomLevel == 1 {
+                if !isRecording, usesExternalScreenshotPreview, zoomLevel == 1 {
                     context.cgContext.setBlendMode(.clear)
                     NSBezierPath(rect: selectionRect).fill()
-                } else if !isScrollCapturing, !isRecording, let image = screenshotImage {
+                } else if !isRecording, let image = screenshotImage {
                     applyZoomTransform(to: context)
                     image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
                 }
@@ -2179,85 +1892,9 @@ class OverlayView: NSView {
 
             // (Text move handle removed — standard annotation chrome handles movement)
 
-            // Live beautify preview — draw gradient background, shadow, and rounded image around selection
-            let showBeautifyPreview = beautifyEnabled && state == .selected && !isScrollCapturing && !isRecording
-            let showEffectsPreview = effectsActive && state == .selected && !isScrollCapturing && !isRecording && !beautifyEnabled
+            let showEffectsPreview = effectsActive && state == .selected && !isRecording
 
-            if showBeautifyPreview {
-                context.saveGraphicsState()
-                applyCanvasTransform(to: context)
-                drawBeautifyPreview(context: context)
-                context.restoreGraphicsState()
-
-                // Re-draw in-progress annotation on top of beautify so it stays visible
-                if currentAnnotation != nil || autoMeasurePreview != nil {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    currentAnnotation?.draw(in: context)
-                    autoMeasurePreview?.draw(in: context)
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw annotation controls on top of the beautify preview so they stay visible.
-                if !isRecording && !selectedAnnotations.isEmpty {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    for selected in selectedAnnotations {
-                        drawAnnotationControls(for: selected, fullControls: selectedAnnotations.count == 1)
-                    }
-                    drawMultiSelectDeleteButton()
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw loupe preview on top of beautify so it stays visible
-                if currentTool == .loupe && selectionRect.contains(loupeCursorPoint)
-                    && loupeCursorPoint != .zero
-                {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    drawLoupePreview(at: loupeCursorPoint)
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw color sampler preview on top of beautify
-                if currentTool == .colorSampler && colorSamplerPoint != .zero {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    drawColorSamplerPreview(at: colorSamplerPoint)
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw snap guides on top of beautify
-                if snapGuideX != nil || snapGuideY != nil {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    drawSnapGuides()
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw drawing cursor dot preview on top of beautify
-                if (currentTool == .pencil || currentTool == .marker) && drawingCursorPoint != .zero && currentAnnotation == nil && !isDraggingAnnotation && !isResizingAnnotation && !isRotatingAnnotation
-                {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    drawDrawingCursorPreview(at: drawingCursorPoint)
-                    context.restoreGraphicsState()
-                }
-
-                // Re-draw crop preview on top of beautify
-                if isCropDragging && cropDragRect.width > 1 && cropDragRect.height > 1 {
-                    context.saveGraphicsState()
-                    applyCanvasTransform(to: context)
-                    drawCropPreview()
-                    NSColor.white.setStroke()
-                    let cropBorder = NSBezierPath(rect: cropDragRect)
-                    cropBorder.lineWidth = 1.5
-                    cropBorder.stroke()
-                    context.restoreGraphicsState()
-                }
-            }
-
-            // Effects-only preview (no beautify) — draw effects-processed screenshot in selection
+            // Effects preview — draw effects-processed screenshot in selection
             if showEffectsPreview, let screenshot = screenshotImage {
                 context.saveGraphicsState()
                 applyCanvasTransform(to: context)
@@ -2307,22 +1944,20 @@ class OverlayView: NSView {
                 }
             }
 
-            // Selection border — hidden in editor mode and when beautify/effects preview is active,
-            // red during scroll capture, purple otherwise
-            if shouldDrawSelectionBorder()
-                && !showBeautifyPreview && !showEffectsPreview
+            // Selection border — hidden in editor mode and when the effects preview is active
+            if shouldDrawSelectionBorder() && !showEffectsPreview
             {
                 let borderPath = NSBezierPath(rect: selectionRect)
-                borderPath.lineWidth = isScrollCapturing ? 2.5 : 2.0
-                (isScrollCapturing ? NSColor.systemRed : ToolbarLayout.accentColor).setStroke()
+                borderPath.lineWidth = 2.0
+                ToolbarLayout.accentColor.setStroke()
                 borderPath.stroke()
             }
 
             // Resolution box (real NSView) is managed in updateResolutionBox(),
             // called from layout/selection changes — not drawn here.
 
-            // Resize handles (drawn even in recording setup mode, but not during scroll capture)
-            if state == .selected && !isEditorMode && !isScrollCapturing {
+            // Resize handles (drawn even in recording setup mode)
+            if state == .selected && !isEditorMode {
                 drawResizeHandles()
             }
 
@@ -2436,7 +2071,7 @@ class OverlayView: NSView {
             // In editor mode toolbars have autoresizingMask, so they only need repositioning
             // on explicit layout changes (handled by rebuildToolbarLayout).
             // In overlay mode the selection rect moves, so we must reposition here.
-            if showToolbars && state == .selected && !isScrollCapturing {
+            if showToolbars && state == .selected {
                 if !isEditorMode { repositionToolbars() }
                 // Toolbars are real NSView subviews (ToolbarStripView) — no custom drawing needed.
                 // Tool options row handled by ToolOptionsRowView (real NSView subview)
@@ -2446,13 +2081,9 @@ class OverlayView: NSView {
 
                 // Color picker popover
 
-                // Beautify style picker popover
-
                 // Stroke width picker popover
 
                 // Loupe size picker
-
-                // Upload confirm picker
 
                 // Redact type picker
 
@@ -2757,7 +2388,7 @@ class OverlayView: NSView {
     }
 
     private func resolutionBoxAvoidanceRects() -> [NSRect] {
-        guard showToolbars && !isEditorMode && state == .selected && !isScrollCapturing else { return [] }
+        guard showToolbars && !isEditorMode && state == .selected else { return [] }
 
         var rects: [NSRect] = []
         if bottomStripView?.isHidden == false {
@@ -3329,321 +2960,11 @@ class OverlayView: NSView {
         }
         UserDefaults.standard.set(hexArray, forKey: "customColors")
     }
-    /// The expanded rect including beautify padding (for live preview).
 
-
-    private func drawBeautifyPreview(context: NSGraphicsContext) {
-        let config = beautifyConfig
-        let pad = config.padding
-        let cornerRadius = config.isWindowSnap ? 10 : config.cornerRadius  // native macOS corner radius for snapped windows
-        let shadowRadius = config.shadowRadius
-        let shadowOffset = BeautifyRenderer.shadowOffset(for: shadowRadius)
-
-        // Compute the expanded frame around the selection.
-        // Shadow extends downward (negative Y in AppKit), so expand the origin down.
-        let shadowBleed = shadowRadius + shadowOffset
-        let expandedRect: NSRect
-        if config.mode == .window && !config.isWindowSnap {
-            let titleBarH: CGFloat = 28
-            expandedRect = NSRect(
-                x: selectionRect.minX - pad - shadowBleed,
-                y: selectionRect.minY - pad - shadowBleed,
-                width: selectionRect.width + pad * 2 + shadowBleed * 2,
-                height: selectionRect.height + titleBarH + pad * 2 + shadowBleed * 2
-            )
-        } else {
-            expandedRect = NSRect(
-                x: selectionRect.minX - pad - shadowBleed,
-                y: selectionRect.minY - pad - shadowBleed,
-                width: selectionRect.width + pad * 2 + shadowBleed * 2,
-                height: selectionRect.height + pad * 2 + shadowBleed * 2
-            )
-        }
-
-        // Clear the dark overlay for the expanded area to make the preview visible.
-        // With no background, the saved image is only the padding box, so the
-        // preview must not grow with the shadow radius.
-        context.saveGraphicsState()
-        if !isEditorMode && config.backgroundEnabled {
-            // Overlay: re-draw the screenshot in the expanded area to erase the dark overlay,
-            // then draw the dark overlay back so we have a clean base for the gradient.
-            context.cgContext.saveGState()
-            NSBezierPath(rect: expandedRect).addClip()
-            if let image = screenshotImage {
-                image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
-            }
-            NSColor.black.withAlphaComponent(0.45).setFill()
-            NSBezierPath(rect: expandedRect).fill()
-            context.cgContext.restoreGState()
-        }
-
-        // Position the image/window centered within the expanded rect (not affected by shadow bleed)
-        let innerX = selectionRect.minX - pad
-        let innerY = selectionRect.minY - pad
-
-        // Draw gradient background (inner rect without shadow bleed)
-        let bgRect: NSRect
-        if config.mode == .window && !config.isWindowSnap {
-            let titleBarH: CGFloat = 28
-            bgRect = NSRect(
-                x: innerX, y: innerY, width: selectionRect.width + pad * 2,
-                height: selectionRect.height + titleBarH + pad * 2)
-        } else {
-            bgRect = NSRect(
-                x: innerX, y: innerY, width: selectionRect.width + pad * 2,
-                height: selectionRect.height + pad * 2)
-        }
-        if config.backgroundEnabled {
-            context.cgContext.saveGState()
-            let bgPath = NSBezierPath(
-                roundedRect: bgRect, xRadius: config.bgRadius, yRadius: config.bgRadius)
-            bgPath.addClip()
-            BeautifyRenderer.drawGradientBackground(
-                in: bgRect, config: config, context: context.cgContext)
-            context.cgContext.restoreGState()
-        } else {
-            if !isEditorMode, let image = screenshotImage {
-                context.cgContext.saveGState()
-                NSBezierPath(rect: bgRect).addClip()
-                image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
-                context.cgContext.restoreGState()
-            }
-            // The shadow stays inside the padding, matching the saved image.
-            NSBezierPath(rect: bgRect).addClip()
-        }
-
-        // Compute the image rect inside the expanded frame
-        let imageRect: NSRect
-        let windowRect: NSRect
-
-        if config.mode == .window && !config.isWindowSnap {
-            let titleBarH: CGFloat = 28
-            let windowW = selectionRect.width
-            let windowH = selectionRect.height + titleBarH
-            windowRect = NSRect(
-                x: innerX + pad,
-                y: innerY + pad,
-                width: windowW,
-                height: windowH
-            )
-            imageRect = NSRect(
-                x: windowRect.minX,
-                y: windowRect.minY,
-                width: windowW,
-                height: windowH - titleBarH
-            )
-        } else {
-            imageRect = NSRect(
-                x: innerX + pad,
-                y: innerY + pad,
-                width: selectionRect.width,
-                height: selectionRect.height
-            )
-            windowRect = imageRect
-        }
-
-        // Drop shadow (not for snapped windows — handled via transparency layer below)
-        if shadowRadius > 0 && !config.isWindowSnap {
-            let shadowPath = NSBezierPath(
-                roundedRect: windowRect, xRadius: cornerRadius, yRadius: cornerRadius)
-            BeautifyRenderer.drawShadowedPath(shadowPath, radius: shadowRadius)
-        }
-
-        if config.isWindowSnap {
-            // Snapped window: use independently captured window image (has real transparent corners).
-            // Draw it directly on top of the gradient — transparent corners reveal the gradient.
-            let drawWindowImage: NSImage?
-            if let windowImage = snappedWindowImage {
-                drawWindowImage = effectsActive ? ImageEffects.apply(to: windowImage, config: effectsConfig) : windowImage
-            } else { drawWindowImage = nil }
-            context.cgContext.saveGState()
-
-            // Drop shadow from the window shape
-            if shadowRadius > 0 {
-                context.cgContext.saveGState()
-                context.cgContext.setShadow(
-                    offset: CGSize(
-                        width: 0,
-                        height: -BeautifyRenderer.contactShadowOffset(for: shadowRadius)),
-                    blur: BeautifyRenderer.contactShadowBlur(for: shadowRadius),
-                    color: NSColor.black.withAlphaComponent(
-                        BeautifyRenderer.contactShadowAlpha(for: shadowRadius)).cgColor)
-                if let windowImg = drawWindowImage {
-                    windowImg.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-                } else if let image = screenshotImage {
-                    let drawImage = effectsActive ? effectsProcessedScreenshot(image) : image
-                    drawImage.draw(
-                        in: imageRect, from: selectionRect, operation: .sourceOver, fraction: 1.0)
-                }
-                context.cgContext.restoreGState()
-
-                context.cgContext.saveGState()
-                context.cgContext.setShadow(
-                    offset: CGSize(width: 0, height: -shadowOffset),
-                    blur: shadowRadius,
-                    color: NSColor.black.withAlphaComponent(
-                        BeautifyRenderer.shadowAlpha(for: shadowRadius)).cgColor)
-                if let windowImg = drawWindowImage {
-                    windowImg.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-                } else if let image = screenshotImage {
-                    let drawImage = effectsActive ? effectsProcessedScreenshot(image) : image
-                    drawImage.draw(
-                        in: imageRect, from: selectionRect, operation: .sourceOver, fraction: 1.0)
-                }
-                context.cgContext.restoreGState()
-            }
-
-            if let windowImg = drawWindowImage {
-                windowImg.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-            } else if let image = screenshotImage {
-                // Fallback: crop from screenshot (before window capture completes)
-                let drawImage = effectsActive ? effectsProcessedScreenshot(image) : image
-                drawImage.draw(
-                    in: imageRect, from: selectionRect, operation: .sourceOver, fraction: 1.0)
-            }
-
-            // Draw annotations shifted to the preview position
-            let dx = imageRect.minX - selectionRect.minX
-            let dy = imageRect.minY - selectionRect.minY
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: dx, y: dy)
-            }
-            for annotation in annotations where annotation.tool == .pixelate {
-                annotation.draw(in: context)
-            }
-            Annotation.drawHighlightDim(for: annotations, extra: currentAnnotation, in: selectionRect)
-            for annotation in annotations where annotation.tool != .pixelate {
-                annotation.draw(in: context)
-            }
-            currentAnnotation?.draw(in: context)
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: -dx, y: -dy)
-            }
-
-            context.cgContext.restoreGState()
-        } else if config.mode == .window {
-            // Draw window chrome
-            let titleBarH: CGFloat = 28
-
-            context.cgContext.saveGState()
-            NSBezierPath(roundedRect: windowRect, xRadius: cornerRadius, yRadius: cornerRadius)
-                .addClip()
-
-            // Window background
-            NSColor(white: 0.97, alpha: 1.0).setFill()
-            NSBezierPath(rect: windowRect).fill()
-
-            // Title bar
-            let titleBarRect = NSRect(
-                x: windowRect.minX, y: windowRect.maxY - titleBarH, width: windowRect.width,
-                height: titleBarH)
-            NSColor(white: 0.94, alpha: 1.0).setFill()
-            NSBezierPath(rect: titleBarRect).fill()
-
-            // Separator
-            NSColor(white: 0.82, alpha: 1.0).setFill()
-            NSBezierPath(
-                rect: NSRect(
-                    x: windowRect.minX, y: titleBarRect.minY - 0.5, width: windowRect.width,
-                    height: 0.5)
-            ).fill()
-
-            // Traffic lights
-            let buttonY = titleBarRect.midY
-            let buttonRadius: CGFloat = 6
-            let buttonStartX = windowRect.minX + 14
-            let buttonSpacing: CGFloat = 20
-            let trafficLights: [(NSColor, NSColor)] = [
-                (
-                    NSColor(calibratedRed: 1.0, green: 0.38, blue: 0.35, alpha: 1.0),
-                    NSColor(calibratedRed: 0.85, green: 0.25, blue: 0.22, alpha: 1.0)
-                ),
-                (
-                    NSColor(calibratedRed: 1.0, green: 0.75, blue: 0.25, alpha: 1.0),
-                    NSColor(calibratedRed: 0.85, green: 0.60, blue: 0.15, alpha: 1.0)
-                ),
-                (
-                    NSColor(calibratedRed: 0.30, green: 0.80, blue: 0.35, alpha: 1.0),
-                    NSColor(calibratedRed: 0.20, green: 0.65, blue: 0.25, alpha: 1.0)
-                ),
-            ]
-            for (i, (fill, ring)) in trafficLights.enumerated() {
-                let cx = buttonStartX + CGFloat(i) * buttonSpacing
-                let circleRect = NSRect(
-                    x: cx - buttonRadius, y: buttonY - buttonRadius, width: buttonRadius * 2,
-                    height: buttonRadius * 2)
-                fill.setFill()
-                NSBezierPath(ovalIn: circleRect).fill()
-                ring.setStroke()
-                let border = NSBezierPath(ovalIn: circleRect.insetBy(dx: 0.5, dy: 0.5))
-                border.lineWidth = 0.5
-                border.stroke()
-            }
-
-            // Draw screenshot in content area (clipped to window shape), with effects if active
-            if let image = screenshotImage {
-                let drawImage = effectsActive ? effectsProcessedScreenshot(image) : image
-                drawImage.draw(
-                    in: imageRect, from: selectionRect, operation: .sourceOver, fraction: 1.0)
-            }
-
-            // Draw annotations shifted to the preview position (including current live annotation)
-            let dx = imageRect.minX - selectionRect.minX
-            let dy = imageRect.minY - selectionRect.minY
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: dx, y: dy)
-            }
-            for annotation in annotations where annotation.tool == .pixelate {
-                annotation.draw(in: context)
-            }
-            Annotation.drawHighlightDim(for: annotations, extra: currentAnnotation, in: selectionRect)
-            for annotation in annotations where annotation.tool != .pixelate {
-                annotation.draw(in: context)
-            }
-            currentAnnotation?.draw(in: context)
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: -dx, y: -dy)
-            }
-
-            context.cgContext.restoreGState()
-        } else {
-            // Rounded mode — just rounded corners on the image
-            context.cgContext.saveGState()
-            NSBezierPath(roundedRect: imageRect, xRadius: cornerRadius, yRadius: cornerRadius)
-                .addClip()
-
-            if let image = screenshotImage {
-                let drawImage = effectsActive ? effectsProcessedScreenshot(image) : image
-                drawImage.draw(in: imageRect, from: selectionRect, operation: .copy, fraction: 1.0)
-            }
-
-            // Draw annotations shifted to preview position (including current live annotation)
-            let dx = imageRect.minX - selectionRect.minX
-            let dy = imageRect.minY - selectionRect.minY
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: dx, y: dy)
-            }
-            for annotation in annotations where annotation.tool == .pixelate {
-                annotation.draw(in: context)
-            }
-            Annotation.drawHighlightDim(for: annotations, extra: currentAnnotation, in: selectionRect)
-            for annotation in annotations where annotation.tool != .pixelate {
-                annotation.draw(in: context)
-            }
-            currentAnnotation?.draw(in: context)
-            if dx != 0 || dy != 0 {
-                context.cgContext.translateBy(x: -dx, y: -dy)
-            }
-
-            context.cgContext.restoreGState()
-        }
-
-        context.restoreGraphicsState()
-    }
 
     /// Whether the current tool should show the options row
     var toolHasOptionsRow: Bool {
-        if startsInSelectionMoveMode && !showBeautifyInOptionsRow { return false }
+        if startsInSelectionMoveMode { return false }
         // Show options row for a selected annotation's tool even when currentTool is .select
         if selectedAnnotation != nil && toolOptionsRowView?.editingAnnotation != nil {
             return true
@@ -3655,39 +2976,8 @@ class OverlayView: NSView {
         case .text:
             return true
         default:
-            return showBeautifyInOptionsRow
+            return false
         }
-    }
-
-    private func startBeautifyToolbarAnimation() {
-        beautifyToolbarAnimProgress = 0
-        beautifyToolbarAnimTarget = beautifyEnabled
-        beautifyToolbarAnimTimer?.invalidate()
-        beautifyToolbarAnimTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true)
-        { [weak self] timer in
-            guard let self = self else {
-                timer.invalidate()
-                return
-            }
-            self.beautifyToolbarAnimProgress += 0.08  // ~12 frames = 0.2s
-            if self.beautifyToolbarAnimProgress >= 1.0 {
-                self.beautifyToolbarAnimProgress = 1.0
-                timer.invalidate()
-                self.beautifyToolbarAnimTimer = nil
-            }
-            self.needsDisplay = true
-        }
-    }
-
-    /// Apply the Beautify enabled state consistently regardless of which UI control changed it.
-    func setBeautifyEnabled(_ enabled: Bool) {
-        guard beautifyEnabled != enabled else { return }
-        beautifyEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "beautifyEnabled")
-        cachedCompositedImage = nil
-        startBeautifyToolbarAnimation()
-        needsDisplay = true
-        onContentChanged?()
     }
 
     // MARK: - Color Sampler Preview
@@ -5601,21 +4891,10 @@ class OverlayView: NSView {
         let movableAnnotations = annotations.contains { $0.isMovable }
         bottomButtons = ToolbarLayout.bottomButtons(
             selectedTool: startsInSelectionMoveMode ? nil : currentTool, selectedColor: currentColor,
-            beautifyEnabled: beautifyEnabled, beautifyStyleIndex: beautifyStyleIndex,
             hasAnnotations: movableAnnotations, isRecording: isRecording,
             effectsActive: effectsActive
         )
-        if showBeautifyInOptionsRow {
-            for i in bottomButtons.indices {
-                if case .tool = bottomButtons[i].action {
-                    bottomButtons[i].isSelected = false
-                } else if case .beautify = bottomButtons[i].action {
-                    bottomButtons[i].isSelected = true
-                }
-            }
-        }
         rightButtons = ToolbarLayout.rightButtons(
-            beautifyEnabled: beautifyEnabled, beautifyStyleIndex: beautifyStyleIndex,
             hasAnnotations: movableAnnotations, translateEnabled: translateEnabled,
             isRecording: isRecording,
             isEditorMode: isEditorMode)
@@ -5700,14 +4979,14 @@ class OverlayView: NSView {
         bottomStrip.passesThrough = isEditorMode
         rightStrip.passesThrough = isEditorMode
 
-        let visible = showToolbars && state == .selected && !isScrollCapturing
+        let visible = showToolbars && state == .selected
         let bottomHasButtons = bottomStrip.buttonViews.count > 0 && !bottomToolbarHiddenBySetting
         bottomStrip.isHidden = !visible || !bottomHasButtons
         let rightHasButtons = rightStrip.buttonViews.count > 0
         rightStrip.isHidden = !visible || !rightHasButtons
         toolOptionsRowView?.isHidden = !visible || !toolHasOptionsRow || !bottomHasButtons
         guard visible else {
-            // Toolbars hidden (deselected / scroll capture): dismiss the
+            // Toolbars hidden (deselected): dismiss the
             // resolution box and clear the chrome rects so isPointOnChrome
             // doesn't see stale areas.
             dismissResolutionBox()
@@ -5715,31 +4994,7 @@ class OverlayView: NSView {
             return
         }
 
-        // Anchor rect: beautify-expanded when active, selection otherwise
-        let config = beautifyConfig
-        let bPad = config.padding
-        let titleBarH: CGFloat = config.mode == .window ? 28 : 0
-        let expandedAnchor = NSRect(
-            x: selectionRect.minX - bPad, y: selectionRect.minY - bPad,
-            width: selectionRect.width + bPad * 2,
-            height: selectionRect.height + titleBarH + bPad * 2)
-        let anchorRect: NSRect
-        if beautifyToolbarAnimProgress < 1.0 {
-            let t = beautifyToolbarAnimProgress
-            let eased = 1.0 - (1.0 - t) * (1.0 - t)
-            let fromRect = beautifyToolbarAnimTarget ? selectionRect : expandedAnchor
-            let toRect = beautifyToolbarAnimTarget ? expandedAnchor : selectionRect
-            anchorRect = NSRect(
-                x: fromRect.minX + (toRect.minX - fromRect.minX) * eased,
-                y: fromRect.minY + (toRect.minY - fromRect.minY) * eased,
-                width: fromRect.width + (toRect.width - fromRect.width) * eased,
-                height: fromRect.height + (toRect.height - fromRect.height) * eased
-            )
-        } else if beautifyEnabled && !isScrollCapturing && !isRecording {
-            anchorRect = expandedAnchor
-        } else {
-            anchorRect = selectionRect
-        }
+        let anchorRect = selectionRect
 
         let rightSize = rightStrip.frame.size
 
@@ -7302,7 +6557,7 @@ class OverlayView: NSView {
     private func finishSelection() {
         let opensEditor = UserDefaults.standard.bool(forKey: "openEditorAfterSelection")
             && !autoEnterRecordingMode && !autoOCRMode && !autoTranslateOverlayMode
-            && !autoQuickSaveMode && !autoScrollCaptureMode && !autoConfirmMode
+            && !autoQuickSaveMode && !autoConfirmMode
         if selectionRect.width > 5 || selectionRect.height > 5 {
             // Real drag — use drawn rect as-is
             state = .selected
@@ -7349,10 +6604,10 @@ class OverlayView: NSView {
         needsDisplay = true
     }
 
-    /// True while the capture entry point (OCR, Quick Capture, Scroll Capture,
+    /// True while the capture entry point (OCR, Quick Capture,
     /// Add Capture) will act on the selection itself, so the toolbars stay hidden.
     private var hasPendingSelectionAction: Bool {
-        autoOCRMode || autoQuickSaveMode || autoScrollCaptureMode || autoConfirmMode
+        autoOCRMode || autoQuickSaveMode || autoConfirmMode
     }
 
     /// Run the one-shot action the capture entry point asked for. Every way of
@@ -7385,11 +6640,6 @@ class OverlayView: NSView {
         if autoQuickSaveMode {
             autoQuickSaveMode = false
             overlayDelegate?.overlayViewDidRequestQuickSave()
-        }
-        // Auto-trigger scroll capture if triggered from "Scroll Capture"
-        if autoScrollCaptureMode {
-            autoScrollCaptureMode = false
-            overlayDelegate?.overlayViewDidRequestScrollCapture(rect: selectionRect)
         }
         // Auto-confirm for "Add Capture" — just confirm selection, no save/copy
         if autoConfirmMode {
@@ -8203,7 +7453,6 @@ class OverlayView: NSView {
         state == .selected
             && !isEditorMode
             && textEditView == nil
-            && !isScrollCapturing
             && !isAnchoredSelecting
             && !isResizingSelection
             && !isDraggingSelection
@@ -8441,9 +7690,6 @@ class OverlayView: NSView {
             }
             menu.popUp(
                 positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.height), in: anchorView)
-        case .upload:
-            showUploadConfirmPopover(
-                anchorRect: anchorView.convert(anchorView.bounds, to: self), anchorView: anchorView)
         case .translate:
             showTranslatePopover(
                 anchorRect: anchorView.convert(anchorView.bounds, to: self), anchorView: anchorView)
@@ -8748,7 +7994,6 @@ class OverlayView: NSView {
         switch action {
         case .tool(let tool):
             commitTextFieldIfNeeded()
-            showBeautifyInOptionsRow = false  // switch back to tool options
             currentTool = tool
             // Auto-select first emoji when switching to stamp tool with nothing selected
             if tool == .stamp && currentStampImage == nil {
@@ -8776,7 +8021,7 @@ class OverlayView: NSView {
             }
             setToolbarHoverSuppressed(true)
             clearToolbarHoverState(suppressUntilMouseMoved: true, clearPressed: false)
-            // Moving breaks window snap — revert to normal beautify mode
+            // Moving breaks window snap
             if selectionIsWindowSnap {
                 selectionIsWindowSnap = false
                 snappedWindowID = nil
@@ -8842,33 +8087,6 @@ class OverlayView: NSView {
             overlayDelegate?.overlayViewDidConfirm()
         case .save:
             overlayDelegate?.overlayViewDidRequestSave()
-        case .upload:
-            let confirmEnabled = UserDefaults.standard.bool(forKey: "uploadConfirmEnabled")
-            if confirmEnabled {
-                let provider = UserDefaults.standard.string(forKey: "uploadProvider") ?? "imgbb"
-                let title: String
-                switch provider {
-                case "gdrive": title = L("Upload to Google Drive?")
-                case "s3": title = L("Upload to S3?")
-                default: title = L("Upload to imgbb.com?")
-                }
-                let alert = NSAlert()
-                alert.messageText = title
-                alert.informativeText = L("Your screenshot will be uploaded.")
-                alert.addButton(withTitle: L("Upload"))
-                alert.addButton(withTitle: L("Cancel"))
-                alert.alertStyle = .informational
-                // Temporarily lower window level so the alert is visible
-                let originalLevel = window?.level ?? .statusBar
-                window?.level = .normal
-                let response = alert.runModal()
-                window?.level = originalLevel
-                if response == .alertFirstButtonReturn {
-                    overlayDelegate?.overlayViewDidRequestUpload()
-                }
-            } else {
-                overlayDelegate?.overlayViewDidRequestUpload()
-            }
         case .share:
             // Show share picker anchored to the share button, then dismiss on selection
             let shareBtn = rightStripView?.buttonViews.first { if case .share = $0.action { return true }; return false }
@@ -8886,19 +8104,6 @@ class OverlayView: NSView {
         case .effects:
             let btn = bottomStripView?.buttonViews.first { if case .effects = $0.action { return true }; return false }
             showEffectsPopover(anchorView: btn)
-        case .beautify:
-            commitTextFieldIfNeeded()
-            stampPreviewPoint = nil
-            loupeCursorPoint = .zero
-            // Load the custom background eagerly if that style is selected (the
-            // beautifyConfig getter no longer does this as a side effect).
-            ensureCustomBeautifyBackgroundLoaded()
-            showBeautifyInOptionsRow = true
-            needsDisplay = true
-        case .beautifyStyle:
-            beautifyStyleIndex = (beautifyStyleIndex + 1) % BeautifyRenderer.styles.count
-            UserDefaults.standard.set(beautifyStyleIndex, forKey: "beautifyStyleIndex")
-            needsDisplay = true
         case .delayCapture:
             break
         case .translate:
@@ -8938,8 +8143,6 @@ class OverlayView: NSView {
             overlayDelegate?.overlayViewDidCancel()
         case .detach:
             overlayDelegate?.overlayViewDidRequestDetach()
-        case .scrollCapture:
-            overlayDelegate?.overlayViewDidRequestScrollCapture(rect: selectionRect)
         case .addCapture:
             overlayDelegate?.overlayViewDidRequestAddCapture()
         case .recordSettings:
@@ -8959,11 +8162,6 @@ class OverlayView: NSView {
         if textEditor.isEditing {
             textEditor.applyColorToLiveText(color: annotationColor)
         }
-    }
-
-    /// Push a property change undo entry. Called by ToolOptionsRowView when editing completes.
-    func updateBeautifySwatch(styleIndex: Int) {
-        toolOptionsRowView?.updateBeautifySwatch(styleIndex: styleIndex)
     }
 
     func pushPropertyChangeUndo(annotation: Annotation, snapshot: Annotation) {
@@ -9695,12 +8893,6 @@ class OverlayView: NSView {
         if ForeignTextEditing.isActive(outside: window) {
             return ForeignTextEditing.keyEquivalentResult(for: event)
         }
-        // The scroll-capture key monitor normally consumes these first; never
-        // let ⌘C reach the overlay's own Copy mid-capture (#437).
-        if isScrollCapturing, Self.scrollCaptureKeyAction(for: event) == .stopAndCopy {
-            overlayDelegate?.overlayViewDidRequestCopyScrollCapture()
-            return true
-        }
         // Text editing: forward standard commands to the active text view.
         if let tv = textEditView {
             if let action = EditorCommandShortcutManager.action(for: event) {
@@ -9886,7 +9078,7 @@ class OverlayView: NSView {
                     }
                 case .detach:
                     if shouldAllowDetach() { handleToolbarAction(.detach) }
-                case .pin, .scrollCapture:
+                case .pin:
                     if !isEditorMode { handleToolbarAction(action) }
                 default:
                     handleToolbarAction(action)
@@ -9900,10 +9092,6 @@ class OverlayView: NSView {
 
         switch event.keyCode {
         case 53:  // Escape
-            if isScrollCapturing {
-                overlayDelegate?.overlayViewDidRequestCancelScrollCapture()
-                return
-            }
             if isAnchoredSelecting {
                 cancelAnchoredSelection()
                 return
@@ -9988,7 +9176,7 @@ class OverlayView: NSView {
                         }
                     case .detach:
                         if shouldAllowDetach() { handleToolbarAction(.detach) }
-                    case .pin, .scrollCapture:
+                    case .pin:
                         if !isEditorMode { handleToolbarAction(action) }
                     default:
                         handleToolbarAction(action)
@@ -10623,8 +9811,6 @@ class OverlayView: NSView {
             currentMarkerSize: currentMarkerSize,
             currentNumberSize: currentNumberSize,
             numberCounter: numberCounter,
-            beautifyEnabled: beautifyEnabled,
-            beautifyStyleIndex: beautifyStyleIndex,
             effectsPreset: effectsPreset,
             effectsBrightness: effectsBrightness,
             effectsContrast: effectsContrast,
@@ -10900,26 +10086,6 @@ class OverlayView: NSView {
         hoveredAnnotationClearTimer = nil
         hoveredAnnotation = nil
         colorWheel.dismiss()
-        beautifyEnabled = UserDefaults.standard.bool(forKey: "beautifyEnabled")
-        beautifyStyleIndex = UserDefaults.standard.integer(forKey: "beautifyStyleIndex")
-        beautifyMode =
-            BeautifyMode(rawValue: UserDefaults.standard.integer(forKey: "beautifyMode")) ?? .window
-        beautifyPadding = CGFloat(
-            UserDefaults.standard.object(forKey: "beautifyPadding") as? Double ?? 48)
-        beautifyCornerRadius = CGFloat(
-            UserDefaults.standard.object(forKey: "beautifyCornerRadius") as? Double ?? 10)
-        beautifyShadowRadius = CGFloat(
-            UserDefaults.standard.object(forKey: "beautifyShadowRadius") as? Double ?? 20)
-        beautifyBackgroundEnabled = {
-            guard UserDefaults.standard.object(forKey: "beautifyBackgroundEnabled") != nil else { return true }
-            return UserDefaults.standard.bool(forKey: "beautifyBackgroundEnabled")
-        }()
-        beautifyBgRadius = CGFloat(
-            UserDefaults.standard.object(forKey: "beautifyBgRadius") as? Double ?? 8)
-        // The custom-style background is loaded here (not lazily in the
-        // beautifyConfig getter) so reads during draw never mutate state.
-        customBeautifyBackground = nil
-        ensureCustomBeautifyBackgroundLoaded()
         currentLineStyle =
             LineStyle(rawValue: UserDefaults.standard.integer(forKey: "currentLineStyle")) ?? .solid
         currentArrowStyle =
@@ -10961,7 +10127,6 @@ class OverlayView: NSView {
         autoTranslateOverlayMode = false
         autoTranslateOverlayLang = nil
         autoQuickSaveMode = false
-        autoScrollCaptureMode = false
         autoConfirmMode = false
         isRecognizingText = false
         pendingDoubleClickCopy = nil

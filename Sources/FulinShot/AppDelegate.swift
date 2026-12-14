@@ -12,7 +12,6 @@ enum CaptureMenuItemID: String, CaseIterable {
     case captureOCR = "captureOCR"
     case quickCapture = "quickCapture"
     case captureLastArea = "captureLastArea"
-    case scrollCapture = "scrollCapture"
 
     static let userDefaultsKey = "captureMenuItemOrder"
     static let defaultOrder: [CaptureMenuItemID] = [
@@ -21,7 +20,6 @@ enum CaptureMenuItemID: String, CaseIterable {
         .captureOCR,
         .quickCapture,
         .captureLastArea,
-        .scrollCapture,
     ]
 
     var title: String {
@@ -31,7 +29,6 @@ enum CaptureMenuItemID: String, CaseIterable {
         case .captureOCR: return L("Capture OCR & QR")
         case .quickCapture: return L("Quick Capture")
         case .captureLastArea: return L("Capture Last Area")
-        case .scrollCapture: return L("Scroll Capture")
         }
     }
 
@@ -42,7 +39,6 @@ enum CaptureMenuItemID: String, CaseIterable {
         case .captureOCR: return "text.viewfinder"
         case .quickCapture: return "square.and.arrow.down"
         case .captureLastArea: return "arrow.counterclockwise.circle"
-        case .scrollCapture: return "scroll"
         }
     }
 
@@ -53,7 +49,6 @@ enum CaptureMenuItemID: String, CaseIterable {
         case .captureOCR: return .captureOCR
         case .quickCapture: return .quickCapture
         case .captureLastArea: return .captureLastArea
-        case .scrollCapture: return .scrollCapture
         }
     }
 
@@ -207,10 +202,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var delayCountdownWindow: NSWindow?
     private var delayTimer: Timer?
     private var delayEscMonitor: Any?
-    private var uploadToastController: UploadToastController?
     /// Transient toast for failures that would otherwise be invisible — a save
     /// that couldn't be written, a recording that produced no file.
-    private var errorToastController: UploadToastController?
+    private var errorToastController: FailureToastController?
     private var recordingEngine: RecordingEngine?
     private var terminatingAfterRecording = false
     private let terminationCoordinator = ApplicationTerminationCoordinator()
@@ -225,12 +219,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var webcamOverlay: WebcamOverlay?
     private var selectionBorderOverlay: SelectionBorderOverlay?
     private var menuBarIconWasHidden: Bool = false  // restore after recording if user had it hidden
-    private var scrollCaptureController: ScrollCaptureController?
-    /// Set when the session is stopped with ⌘C: copy the result whatever the mode.
-    private var scrollCaptureCopyRequested = false
-    /// The overlay controller whose selection is being scroll-captured.
-    private var scrollCaptureOverlayController: OverlayWindowController?
-    private var scrollCapturePreviewPanel: ScrollCapturePreviewPanel?
     private var statusBarMenu: NSMenu?
     private var captureSessionID: UInt = 0
     private var captureTimingTrace: CaptureTimingTrace?
@@ -1012,7 +1000,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .captureOCR: action = #selector(captureOCR)
         case .quickCapture: action = #selector(quickCapture)
         case .captureLastArea: action = #selector(captureLastArea)
-        case .scrollCapture: action = #selector(scrollCapture)
         }
 
         let item = NSMenuItem(title: itemID.title, action: action, keyEquivalent: "")
@@ -1061,10 +1048,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 stamp()
                 self?.perform(#selector(AppDelegate.quickCaptureFromHotkey))
             },
-            scrollCapture: { [weak self] in
-                stamp()
-                self?.perform(#selector(AppDelegate.scrollCaptureFromHotkey))
-            },
             openFromClipboard: { [weak self] in
                 DispatchQueue.main.async { self?.openImageFromClipboard() }
             },
@@ -1106,7 +1089,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingTranslateOverlayMode: Bool = false
     private var pendingTranslateOverlayLang: String?
     private var pendingQuickCaptureMode: Bool = false
-    private var pendingScrollCaptureMode: Bool = false
     private var capturedWindowTitle: String?
     /// The app that was active before the overlay appeared — re-activated on dismiss.
     /// The app that was active before macshot showed its overlay.
@@ -1252,20 +1234,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startCapture(fromMenu: fromMenu)
     }
 
-    @objc private func scrollCapture() {
-        beginScrollCapture(fromMenu: true)
-    }
-
-    @objc private func scrollCaptureFromHotkey() {
-        beginScrollCapture(fromMenu: false)
-    }
-
-    private func beginScrollCapture(fromMenu: Bool) {
-        guard prepareToStartCapture() else { return }
-        pendingScrollCaptureMode = true
-        startCapture(fromMenu: fromMenu)
-    }
-
     /// Open the capture overlay with the last selection area pre-applied.
     /// If no previous selection exists, falls back to a normal capture.
     @objc private func captureLastArea() {
@@ -1391,7 +1359,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let focusedWindowPID = previousApp?.processIdentifier
         resolveFocusedWindowTitleAsync(for: focusedWindowPID, sessionID: sessionID)
 
-        // When "remember last tool" is off, clear persisted effects/beautify
+        // When "remember last tool" is off, clear persisted effects
         // so new OverlayView instances start clean.
         let rememberTool = UserDefaults.standard.object(forKey: "rememberLastTool") as? Bool ?? true
         if !rememberTool {
@@ -1401,7 +1369,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             UserDefaults.standard.removeObject(forKey: "effectsContrast")
             UserDefaults.standard.removeObject(forKey: "effectsSaturation")
             UserDefaults.standard.removeObject(forKey: "effectsSharpness")
-            UserDefaults.standard.set(false, forKey: "beautifyEnabled")
         }
 
         // Clean up stale overlays without consuming previousApp — we just set it.
@@ -1508,7 +1475,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pendingTranslateOverlayMode = false
         pendingTranslateOverlayLang = nil
         pendingQuickCaptureMode = false
-        pendingScrollCaptureMode = false
         pendingRestoreLastArea = false
     }
 
@@ -1550,7 +1516,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if pendingOCRMode { controller.setAutoOCRMode() }
             if pendingTranslateOverlayMode { controller.setAutoTranslateOverlayMode(targetLang: pendingTranslateOverlayLang) }
             if pendingQuickCaptureMode { controller.setAutoQuickSaveMode() }
-            if pendingScrollCaptureMode { controller.setAutoScrollCaptureMode() }
             controllers.append(controller)
         }
         overlayControllers.append(contentsOf: controllers)
@@ -1564,7 +1529,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pendingTranslateOverlayMode = false
         pendingTranslateOverlayLang = nil
         pendingQuickCaptureMode = false
-        pendingScrollCaptureMode = false
         pendingFullScreen = false
         pendingFullScreenRecord = false
 
@@ -2116,20 +2080,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 return
             }
-            // Image already has beautify/effects baked in — disable to avoid double-applying
-            DetachedEditorWindowController.open(image: image, historyEntryID: id, disableBeautify: true, hooks: hooks)
-        }
-        controller.onUpload = { [weak self, weak controller] in
-            guard let self = self, let controller = controller else { return }
-            let image = controller.image
-            let data = controller.annotationData
-            ScreenshotHistory.shared.add(
-                image: image,
-                rawImage: data?.rawImage,
-                annotations: data?.annotations,
-                editState: data?.editState
-            )
-            self.showUploadProgress(image: image)
+            DetachedEditorWindowController.open(image: image, historyEntryID: id, hooks: hooks)
         }
         controller.onTransform = { transformed in
             if let id = historyEntryID {
@@ -2348,12 +2299,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             copyPathToClipboard: copyPathToClipboard)
     }
 
-    // MARK: - Upload
-
-    func uploadImage(_ image: NSImage) {
-        showUploadProgress(image: image)
-    }
-
     @objc private func pinFromHistory(_ notification: Notification) {
         guard let image = notification.object as? NSImage else { return }
         showPin(image: image)
@@ -2363,13 +2308,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// any indication is worse than any error message.
     func showFailureToast(_ message: String) {
         errorToastController?.dismiss()
-        let toast = UploadToastController()
+        let toast = FailureToastController()
         errorToastController = toast
         toast.onDismiss = { [weak self] in
             self?.errorToastController = nil
         }
-        toast.show(status: message)
-        toast.showError(message: message, asUploadFailure: false)
+        toast.show(message: message)
     }
 
     func showPin(image: NSImage) {
@@ -2377,76 +2321,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pin.delegate = self
         pin.show()
         pinControllers.append(pin)
-    }
-
-    private func showUploadProgress(image: NSImage) {
-        uploadToastController?.dismiss()
-        let toast = UploadToastController()
-        uploadToastController = toast
-        toast.onDismiss = { [weak self] in
-            self?.uploadToastController = nil
-        }
-        toast.show(status: "Uploading...")
-
-        let provider = UserDefaults.standard.string(forKey: "uploadProvider") ?? "imgbb"
-
-        if provider == "gdrive" && !GoogleDriveUploader.shared.isSignedIn {
-            toast.showError(message: "Google Drive not signed in")
-            return
-        }
-
-        if provider == "s3" && !S3Uploader.shared.isConfigured {
-            toast.showError(message: "S3 not configured. Check Settings.")
-            return
-        }
-
-        if provider == "gdrive" {
-            GoogleDriveUploader.shared.uploadImage(image) { result in
-                switch result {
-                case .success(let link):
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(link, forType: .string)
-                    toast.showSuccess(link: link, deleteURL: "")
-                case .failure(let error):
-                    toast.showError(message: error.localizedDescription)
-                }
-            }
-        } else if provider == "s3" {
-            S3Uploader.shared.uploadImage(image, progress: { fraction in
-                toast.updateProgress(fraction)
-            }) { result in
-                switch result {
-                case .success(let link):
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(link, forType: .string)
-                    toast.showSuccess(link: link, deleteURL: "")
-                case .failure(let error):
-                    toast.showError(message: error.localizedDescription)
-                }
-            }
-        } else {
-            ImageUploader.upload(image: image) { result in
-                switch result {
-                case .success(let uploadResult):
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(uploadResult.link, forType: .string)
-
-                    var uploads = UserDefaults.standard.array(forKey: "imgbbUploads") as? [[String: String]] ?? []
-                    uploads.append([
-                        "deleteURL": uploadResult.deleteURL,
-                        "link": uploadResult.link,
-                    ])
-                    UserDefaults.standard.set(uploads, forKey: "imgbbUploads")
-
-                    toast.showSuccess(link: uploadResult.link, deleteURL: uploadResult.deleteURL)
-                case .failure(let error):
-                    toast.showError(message: error.localizedDescription)
-                }
-            }
-        }
     }
 
     // MARK: - Open Image
@@ -2551,7 +2425,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         image: rawImage, annotations: annotations, editState: editState, projectURL: url)
                     NSDocumentController.shared.noteNewRecentDocumentURL(url)
                 case .flattened(let image):
-                    DetachedEditorWindowController.open(image: image, disableBeautify: true)
+                    DetachedEditorWindowController.open(image: image)
                     self.showFailureToast(L("Some annotations in this project could not be restored, so it opened flattened. The original file is unchanged."))
                 }
             }
@@ -2600,9 +2474,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Fall back to the flattened image — beautify already baked in.
+        // Fall back to the flattened image.
         guard let image = ScreenshotHistory.shared.loadImage(for: entry) else { return }
-        DetachedEditorWindowController.open(image: image, historyEntryID: id, disableBeautify: true)
+        DetachedEditorWindowController.open(image: image, historyEntryID: id)
     }
 
     @objc private func showRecordingsInFinder() {
@@ -2695,7 +2569,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Usage: `open macshot://capture`, `open macshot://ocr`, etc.
     private static let screenCaptureURLActions: Set<String> = [
         "capture", "capture-fullscreen", "capture-last", "quick-capture",
-        "ocr", "ocr-translate", "record", "record-fullscreen", "scroll-capture",
+        "ocr", "ocr-translate", "record", "record-fullscreen",
     ]
 
     private func handleURLSchemeAction(_ url: URL) {
@@ -2713,7 +2587,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             beginCaptureTranslate(target: (target?.isEmpty == false) ? target : nil, fromMenu: true)
         case "record":              recordArea()
         case "record-fullscreen":   recordFullScreen()
-        case "scroll-capture":      scrollCapture()
         case "history":             showHistoryOverlay()
         case "settings":            openSettings()
         case "stop-recording":      stopRecording()
@@ -2807,7 +2680,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                         editState: data.editState
                     )
                 } else {
-                    DetachedEditorWindowController.open(image: image, historyEntryID: entryID, disableBeautify: true)
+                    DetachedEditorWindowController.open(image: image, historyEntryID: entryID)
                 }
             }
 
@@ -2917,22 +2790,6 @@ extension AppDelegate: OverlayWindowControllerDelegate {
             }
             ocrController = ocr
             ocr.show()
-        }
-    }
-
-    func overlayDidRequestUpload(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?) {
-        ScreenshotHistory.shared.add(
-            image: image,
-            rawImage: annotationData?.rawImage,
-            annotations: annotationData?.annotations,
-            editState: annotationData?.editState
-        )
-        let appToRefocus = previousApp
-        dismissOverlays(refocusPreviousApp: false)
-        showUploadProgress(image: image)
-        // Return focus — upload toast stays visible (hidesOnDeactivate=false)
-        if let app = appToRefocus, !app.isTerminated, app.bundleIdentifier != Bundle.main.bundleIdentifier {
-            DispatchQueue.main.async { AppDelegate.activateApp(app) }
         }
     }
 
@@ -3509,99 +3366,6 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         exitRecordingMenuBarMode()
     }
 
-    func overlayDidRequestScrollCapture(_ controller: OverlayWindowController, rect: NSRect, screen: NSScreen) {
-        if !AXIsProcessTrusted() {
-            dismissOverlays()
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
-            AXIsProcessTrustedWithOptions(opts)
-            let alert = NSAlert()
-            alert.messageText = L("Accessibility Access Required")
-            alert.informativeText = L("FulinShot needs Accessibility permission for scroll capture. Please grant access in System Settings, then try again.")
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: L("Open Settings"))
-            alert.addButton(withTitle: L("Cancel"))
-            let response = alert.runModal()
-            if response == .alertFirstButtonReturn {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            return
-        }
-
-        scrollCaptureOverlayController = controller
-
-        scrollCaptureCopyRequested = false
-        let scc = ScrollCaptureController(captureRect: rect, screen: screen)
-        scc.excludedWindowIDs = overlayControllers.map { $0.windowNumber }
-        scrollCaptureController = scc
-
-        // Read max height for the overlay HUD progress bar
-        let maxH = UserDefaults.standard.object(forKey: "scrollMaxHeight") as? Int ?? 30000
-
-        // Tell the triggering overlay to enter scroll capture mode
-        controller.setScrollCaptureState(isActive: true, maxHeight: maxH)
-
-        // Create live preview panel if there's space beside the capture region
-        let overlayLevel = 257  // matches overlay window level
-        if let previewPanel = ScrollCapturePreviewPanel(captureRect: rect, screen: screen, overlayLevel: overlayLevel) {
-            previewPanel.orderFront(nil)
-            scrollCapturePreviewPanel = previewPanel
-        }
-
-        scc.onStripAdded = { [weak self, weak controller] count in
-            guard let self = self, let scc = self.scrollCaptureController else { return }
-            controller?.updateScrollCaptureProgress(
-                stripCount: count, pixelSize: scc.stitchedPixelSize,
-                autoScrolling: scc.autoScrollActive)
-        }
-        scc.onPreviewUpdated = { [weak self] image in
-            self?.scrollCapturePreviewPanel?.updatePreview(image: image)
-        }
-        scc.onAutoScrollStarted = { [weak self, weak controller] in
-            guard let self = self, let scc = self.scrollCaptureController else { return }
-            controller?.updateScrollCaptureProgress(
-                stripCount: scc.stripCount, pixelSize: scc.stitchedPixelSize,
-                autoScrolling: true)
-        }
-        scc.onSessionDone = { [weak self] finalImage in
-            self?.handleScrollCaptureCompleted(finalImage: finalImage)
-        }
-
-        Task { await scc.startSession() }
-    }
-
-    func overlayDidRequestStopScrollCapture(_ controller: OverlayWindowController) {
-        scrollCaptureController?.stopSession()
-        // onSessionDone fires asynchronously via handleScrollCaptureCompleted
-    }
-
-    func overlayDidRequestCopyScrollCapture(_ controller: OverlayWindowController) {
-        guard scrollCaptureController != nil else { return }
-        scrollCaptureCopyRequested = true
-        scrollCaptureController?.stopSession()
-    }
-
-    func overlayDidRequestCancelScrollCapture(_ controller: OverlayWindowController) {
-        // Esc cancels scroll capture: tear down WITHOUT delivering an image
-        // (cancelSession never fires onSessionDone), so nothing is saved, copied,
-        // or added to history. Mirrors the Accessibility-denied teardown block.
-        let captureController = scrollCaptureController
-        scrollCaptureController = nil
-        // Detach callbacks first so even an already-in-flight initial capture
-        // cannot report completion after cancellation.
-        captureController?.onStripAdded = nil
-        captureController?.onPreviewUpdated = nil
-        captureController?.onAutoScrollStarted = nil
-        captureController?.onSessionDone = nil
-        captureController?.cancelSession()
-        scrollCapturePreviewPanel?.close()
-        scrollCapturePreviewPanel = nil
-        scrollCaptureOverlayController?.setScrollCaptureState(isActive: false)
-        scrollCaptureOverlayController = nil
-        dismissOverlays()
-    }
-
     func overlayDidRequestAccessibilityPermission(_ controller: OverlayWindowController) {
         dismissOverlays()
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
@@ -3635,46 +3399,6 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 NSWorkspace.shared.open(url)
             }
         }
-    }
-
-    func overlayDidRequestToggleAutoScroll(_ controller: OverlayWindowController) {
-        guard let scc = scrollCaptureController else { return }
-
-        // If turning on, check Accessibility permission first
-        if !scc.autoScrollActive {
-            if !AXIsProcessTrusted() {
-                // Cancel session without delivering a result, then dismiss overlays
-                scc.cancelSession()
-                scrollCaptureController = nil
-                scrollCapturePreviewPanel?.close()
-                scrollCapturePreviewPanel = nil
-                scrollCaptureOverlayController?.setScrollCaptureState(isActive: false)
-                scrollCaptureOverlayController = nil
-                dismissOverlays()
-
-                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
-                AXIsProcessTrustedWithOptions(opts)
-                let alert = NSAlert()
-                alert.messageText = L("Accessibility Access Required")
-                alert.informativeText = L("FulinShot needs Accessibility permission to auto-scroll other apps. Please grant access in System Settings, then try again.")
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: L("Open Settings"))
-                alert.addButton(withTitle: L("Cancel"))
-                let response = alert.runModal()
-                if response == .alertFirstButtonReturn {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                return
-            }
-        }
-
-        scc.toggleAutoScroll()
-        let autoScrolling = scc.isActive && scc.autoScrollActive
-        controller.updateScrollCaptureProgress(
-            stripCount: scc.stripCount, pixelSize: scc.stitchedPixelSize,
-            autoScrolling: autoScrolling)
     }
 
     func overlayDidBeginSelection(_ controller: OverlayWindowController) {
@@ -3758,35 +3482,6 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         // When snap mode changes via Tab, all overlays need to update their helper text.
         for other in overlayControllers where other !== controller {
             other.refreshSnapMode()
-        }
-    }
-
-    private func handleScrollCaptureCompleted(finalImage: NSImage?) {
-        scrollCapturePreviewPanel?.close()
-        scrollCapturePreviewPanel = nil
-        scrollCaptureOverlayController?.setScrollCaptureState(isActive: false)
-        scrollCaptureOverlayController = nil
-        scrollCaptureController = nil
-        let copyRequested = scrollCaptureCopyRequested
-        scrollCaptureCopyRequested = false
-
-        dismissOverlays()
-
-        guard let image = finalImage else { return }
-
-        let entryID = ScreenshotHistory.shared.add(image: image)
-        let delivery = QuickCaptureMode.current.scrollCaptureDelivery(copyRequested: copyRequested)
-        if delivery.copyImage {
-            ImageEncoder.copyToClipboard(image)
-        }
-        if delivery.save {
-            saveImageToConfiguredFolder(image, copyPathToClipboard: delivery.copyPath)
-        }
-        playCopySound()
-        showFloatingThumbnail(image: image)
-
-        if UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
-            DetachedEditorWindowController.open(image: image, historyEntryID: entryID, disableBeautify: true)
         }
     }
 

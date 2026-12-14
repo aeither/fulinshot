@@ -163,7 +163,7 @@ private struct EditorSourceCleaner: LaunchCleaner {
 
 /// Sweeps macshot-owned files from `NSTemporaryDirectory()` that match
 /// known stale patterns — legacy UUID-named clipboard PNGs, date-named
-/// captures, microphone scratch, debug logs, upload intermediates,
+/// captures, microphone scratch, debug logs,
 /// UUID-named GIF/MP4 scratch files, and macOS sandbox quarantine stubs.
 ///
 /// Preserves:
@@ -195,7 +195,6 @@ private struct TmpFileCleaner: LaunchCleaner {
     /// mid-editor-session before `deleteOnClose` fired.
     private let stalePrefixes: [String] = [
         "fulinshot-clipboard-",
-        "fulinshot_upload_",
         "fulinshot_mic_",
         "fulinshot_cursor_debug",
         "fulinshot_",

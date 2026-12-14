@@ -62,9 +62,6 @@ enum SettingsPortability {
         "knownToolRawValues", "knownActionTags",
         "suppressMoveToApplications", "useWindowTitleInFilename",
         RelaunchHandoff.pidKey, RelaunchHandoff.dateKey,
-        // Account PII / history that isn't credential-named but shouldn't leave the machine.
-        "gdriveUserEmail",
-        "imgbbUploads",   // uploaded image links + delete URLs
     ]
 
     /// Prefixes of OS/framework key families macOS injects into every app's domain. Stable —

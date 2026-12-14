@@ -18,13 +18,10 @@ enum ToolbarButtonAction {
     case pin
     case ocr
     case autoRedact
-    case beautify
-    case beautifyStyle
     case cancel
     case moveSelection
     case adjustSelection
     case delayCapture
-    case upload
     case share
     case removeBackground
     case invertColors
@@ -37,7 +34,6 @@ enum ToolbarButtonAction {
     case systemAudio
     case micAudio
     case detach
-    case scrollCapture
     case addCapture  // editor only: capture a new region and append to the canvas
     case showKeystrokes
     case webcam
@@ -57,39 +53,30 @@ struct ToolbarButton {
 }
 
 enum ToolbarCustomAction: Int {
-    case upload = 1001
     case pin = 1002
     case ocr = 1003
-    case beautify = 1004
     case removeBackground = 1005
     case autoRedact = 1006
     case reserved1007 = 1007
     case translate = 1008
     case record = 1009
-    case scrollCapture = 1010
     case invertColors = 1011
     case share = 1012
     case effects = 1013
 
     static var allKnownActions: [ToolbarCustomAction] {
-        var actions: [ToolbarCustomAction] = []
-        actions.append(.upload)
-        actions.append(contentsOf: [
-            .pin, .ocr, .beautify, .removeBackground, .autoRedact, .reserved1007,
-            .translate, .record, .scrollCapture, .invertColors, .share, .effects,
-        ])
-        return actions
+        [
+            .pin, .ocr, .removeBackground, .autoRedact, .reserved1007,
+            .translate, .record, .invertColors, .share, .effects,
+        ]
     }
 
     static var bottomToolbarActions: [ToolbarCustomAction] {
-        [.invertColors, .effects, .beautify, .removeBackground]
+        [.invertColors, .effects, .removeBackground]
     }
 
     static var rightToolbarActions: [ToolbarCustomAction] {
-        var actions: [ToolbarCustomAction] = [.share]
-        actions.append(.upload)
-        actions.append(contentsOf: [.pin, .ocr, .translate, .scrollCapture, .record])
-        return actions
+        [.share, .pin, .ocr, .translate, .record]
     }
 
     static var bottomSettingsActions: [ToolbarCustomAction] {
@@ -97,24 +84,18 @@ enum ToolbarCustomAction: Int {
     }
 
     static var rightSettingsActions: [ToolbarCustomAction] {
-        var actions: [ToolbarCustomAction] = []
-        actions.append(.upload)
-        actions.append(contentsOf: [.pin, .ocr, .autoRedact, .translate, .record, .scrollCapture, .share])
-        return actions
+        [.pin, .ocr, .autoRedact, .translate, .record, .share]
     }
 
     var settingsLabel: String {
         switch self {
-        case .upload: return L("Upload")
         case .pin: return L("Pin (floating window)")
         case .ocr: return L("OCR & QR")
-        case .beautify: return L("Beautify")
         case .removeBackground: return L("Remove Background")
         case .autoRedact: return L("Auto-Redact sensitive data")
         case .reserved1007: return ""
         case .translate: return L("Translate")
         case .record: return L("Record screen")
-        case .scrollCapture: return L("Scroll Capture")
         case .invertColors: return L("Invert Colors")
         case .share: return L("Share")
         case .effects: return L("Adjust (Image Effects)")
@@ -122,29 +103,16 @@ enum ToolbarCustomAction: Int {
     }
 
     func makeToolbarButton(
-        beautifyEnabled: Bool = false,
         translateEnabled: Bool = false,
         effectsActive: Bool = false,
         isRecording: Bool = false,
         isEditorMode: Bool = false
     ) -> ToolbarButton? {
         switch self {
-        case .upload:
-            var button = ToolbarButton(action: .upload, sfSymbol: "icloud.and.arrow.up", tooltip: L("Upload"))
-            button.hasContextMenu = true
-            return button
         case .pin:
             return ToolbarButton(action: .pin, sfSymbol: "pin.fill", tooltip: L("Pin"))
         case .ocr:
             return ToolbarButton(action: .ocr, sfSymbol: "doc.text.viewfinder", tooltip: L("OCR & QR"))
-        case .beautify:
-            var button = ToolbarButton(action: .beautify, sfSymbol: "sparkles", tooltip: L("Beautify"))
-            if beautifyEnabled {
-                let enabledColor = NSColor(calibratedRed: 1.0, green: 0.8, blue: 0.2, alpha: 1.0)
-                button.tintColor = enabledColor
-                button.selectedTintColor = enabledColor
-            }
-            return button
         case .removeBackground:
             return ToolbarButton(
                 action: .removeBackground,
@@ -163,9 +131,6 @@ enum ToolbarCustomAction: Int {
             var button = ToolbarButton(action: .record, sfSymbol: "video.fill", tooltip: L("Record"))
             button.tintColor = ToolbarLayout.iconColor
             return button
-        case .scrollCapture:
-            guard !isRecording && !isEditorMode else { return nil }
-            return ToolbarButton(action: .scrollCapture, sfSymbol: "scroll", tooltip: L("Scroll Capture"))
         case .invertColors:
             return ToolbarButton(
                 action: .invertColors,
@@ -387,8 +352,8 @@ class ToolbarLayout {
 
     // Bottom toolbar items (drawing tools + colors + undo/redo + processing actions)
     static func bottomButtons(
-        selectedTool: AnnotationTool?, selectedColor: NSColor, beautifyEnabled: Bool = false,
-        beautifyStyleIndex: Int = 0, hasAnnotations: Bool = false, isRecording: Bool = false,
+        selectedTool: AnnotationTool?, selectedColor: NSColor,
+        hasAnnotations: Bool = false, isRecording: Bool = false,
         effectsActive: Bool = false
     ) -> [ToolbarButton] {
         // Hide the bottom bar entirely while recording
@@ -470,7 +435,6 @@ class ToolbarLayout {
         for action in ToolbarCustomAction.bottomToolbarActions {
             guard ToolbarActionPreferences.isEnabled(action, in: enabledActions) else { continue }
             if let button = action.makeToolbarButton(
-                beautifyEnabled: beautifyEnabled,
                 effectsActive: effectsActive,
                 isRecording: isRecording
             ) {
@@ -483,7 +447,7 @@ class ToolbarLayout {
 
     // Right toolbar items (output actions + cancel + delay)
     static func rightButtons(
-        beautifyEnabled: Bool = false, beautifyStyleIndex: Int = 0, hasAnnotations: Bool = false,
+        hasAnnotations: Bool = false,
         translateEnabled: Bool = false, isRecording: Bool = false,
         isEditorMode: Bool = false
     ) -> [ToolbarButton] {

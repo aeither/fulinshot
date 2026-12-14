@@ -170,8 +170,7 @@ enum MacshotProjectFile {
         }
         var editState: CaptureEditState?
         if let json = decoded.editStateJSON {
-            guard let restored = try? JSONDecoder().decode(CaptureEditState.self, from: json),
-                  restored.customBeautifyBackgroundPNG == nil || restored.customBeautifyBackground != nil else {
+            guard let restored = try? JSONDecoder().decode(CaptureEditState.self, from: json) else {
                 guard let flattenedImage else { throw ProjectError.notAProject }
                 return .flattened(flattenedImage)
             }

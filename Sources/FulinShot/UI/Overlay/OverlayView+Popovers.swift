@@ -3,43 +3,6 @@ import UniformTypeIdentifiers
 
 extension OverlayView {
 
-    func showUploadConfirmPopover(anchorRect: NSRect, anchorView: NSView? = nil) {
-        if PopoverHelper.toggleClosedIfOpen() { return }
-
-        let current = UserDefaults.standard.bool(forKey: "uploadConfirmEnabled")
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 180, height: 32))
-
-        let toggle = NSButton(checkboxWithTitle: L("Confirm before upload"), target: nil, action: nil)
-        toggle.state = current ? .on : .off
-        toggle.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        toggle.sizeToFit()
-        toggle.frame.origin = NSPoint(x: 10, y: (32 - toggle.frame.height) / 2)
-        toggle.target = toggle  // self-target via associated handler
-        container.addSubview(toggle)
-
-        class ToggleHandler: NSObject {
-            @objc func toggled(_ sender: NSButton) {
-                UserDefaults.standard.set(sender.state == .on, forKey: "uploadConfirmEnabled")
-            }
-        }
-        let handler = ToggleHandler()
-        toggle.target = handler
-        toggle.action = #selector(ToggleHandler.toggled(_:))
-        objc_setAssociatedObject(toggle, "handler", handler, .OBJC_ASSOCIATION_RETAIN)
-
-        let size = NSSize(width: max(180, toggle.frame.width + 20), height: 32)
-        container.frame.size = size
-
-        if let anchor = anchorView {
-            PopoverHelper.show(
-                container, size: size, relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        } else {
-            PopoverHelper.showAtPoint(
-                container, size: size, at: NSPoint(x: anchorRect.maxX + 4, y: anchorRect.midY),
-                in: self, preferredEdge: .maxX)
-        }
-    }
-
     func showRedactTypePopover(anchorRect: NSRect, anchorView: NSView? = nil) {
         if PopoverHelper.toggleClosedIfOpen() { return }
         let types = AutoRedactor.redactTypeNames
@@ -139,79 +102,6 @@ extension OverlayView {
         } else {
             showPopover(nil)
         }
-    }
-
-    func showBeautifyGradientPopover(anchorView: NSView? = nil, anchorRect: NSRect = .zero) {
-        let picker = GradientPickerView(selectedIndex: beautifyStyleIndex)
-        picker.onSelect = { [weak self] idx in
-            guard let self = self else { return }
-            self.beautifyStyleIndex = idx
-            UserDefaults.standard.set(idx, forKey: "beautifyStyleIndex")
-            if idx >= 0 {
-                // Gradient selected — clear custom background
-                self.customBeautifyBackground = nil
-            } else {
-                // Custom image selected — load from storage
-                self.loadCustomBeautifyBackground()
-            }
-            self.cachedCompositedImage = nil
-            self.needsDisplay = true
-            self.updateBeautifySwatch(styleIndex: idx)
-            self.onContentChanged?()
-            // Rebuild options row so blur slider appears/disappears
-            self.rebuildToolbarLayout()
-        }
-        picker.onCustomImage = { [weak self] in
-            PopoverHelper.dismiss()
-            self?.pickCustomBeautifyBackground()
-        }
-        if let anchor = anchorView {
-            PopoverHelper.show(
-                picker, size: picker.preferredSize, relativeTo: anchor.bounds, of: anchor,
-                preferredEdge: .minY)
-        } else {
-            PopoverHelper.showAtPoint(
-                picker, size: picker.preferredSize,
-                at: NSPoint(x: anchorRect.midX, y: anchorRect.midY),
-                in: self, preferredEdge: .minY)
-        }
-    }
-
-    func pickCustomBeautifyBackground() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        // Lower overlay window level temporarily so the open panel is interactive
-        let savedLevel = window?.level
-        window?.level = .normal
-        panel.beginSheetModal(for: window!) { [weak self] response in
-            self?.window?.level = savedLevel ?? .normal
-            guard let self = self, response == .OK, let url = panel.url,
-                  let image = NSImage(contentsOf: url) else { return }
-            // Store image data (PNG) in UserDefaults for persistence
-            if let tiff = image.tiffRepresentation,
-               let bitmap = NSBitmapImageRep(data: tiff),
-               let pngData = bitmap.representation(using: .png, properties: [:]) {
-                UserDefaults.standard.set(pngData, forKey: "beautifyCustomBgImageData")
-            }
-            self.customBeautifyBackground = image
-            self.prepareBeautifyBackgroundCache()
-            self.beautifyStyleIndex = -1
-            UserDefaults.standard.set(-1, forKey: "beautifyStyleIndex")
-            self.cachedCompositedImage = nil
-            self.needsDisplay = true
-            self.updateBeautifySwatch(styleIndex: -1)
-            self.rebuildToolbarLayout()
-        }
-    }
-
-    func loadCustomBeautifyBackground() {
-        guard let data = UserDefaults.standard.data(forKey: "beautifyCustomBgImageData"),
-              let image = NSImage(data: data) else { return }
-        customBeautifyBackground = image
-        prepareBeautifyBackgroundCache()
     }
 
     func showEmojiPopover(anchorView: NSView? = nil, anchorRect: NSRect = .zero) {

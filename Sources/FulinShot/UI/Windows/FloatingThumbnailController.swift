@@ -347,7 +347,6 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
     var onSaveAs:   (() -> Void)?
     var onPin:      (() -> Void)?
     var onEdit:     (() -> Void)?
-    var onUpload:   (() -> Void)?
     var onDelete:   (() -> Void)?
     var onCloseAll: (() -> Void)?
     var onSaveAll:  (() -> Void)?
@@ -419,7 +418,6 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
         view.onPin      = { [weak self] in self?.onPin?();      self?.dismiss() }
         view.onEdit     = { [weak self] in self?.openEditor() }
         view.onBodyClick = { [weak self] in self?.handleBodyClick() }
-        view.onUpload   = { [weak self] in self?.onUpload?();   self?.dismiss() }
         view.onDelete   = { [weak self] in self?.onDelete?();   self?.dismiss() }
         view.onCloseAll = { [weak self] in self?.onCloseAll?() }
         view.onSaveAll  = { [weak self] in self?.onSaveAll?() }
@@ -603,7 +601,6 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
 
         menu.addItem(ImageContextMenu.item(title: L("Open in Editor"), symbolName: "pencil", action: #selector(contextOpenEditor), target: self, keyEquivalent: "e"))
         menu.addItem(ImageContextMenu.item(title: L("Pin to Screen"), symbolName: "pin.fill", action: #selector(contextPin), target: self))
-        menu.addItem(ImageContextMenu.item(title: L("Upload"), symbolName: "icloud.and.arrow.up", action: #selector(contextUpload), target: self))
         let quickLookItem = ImageContextMenu.item(title: L("Quick Look"), symbolName: "eye", action: #selector(contextQuickLook), target: self, keyEquivalent: " ")
         quickLookItem.keyEquivalentModifierMask = []
         menu.addItem(quickLookItem)
@@ -634,7 +631,6 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
     @objc private func contextSave() { onSave?(); dismiss() }
     @objc private func contextSaveAs() { onSaveAs?(); dismiss() }
     @objc private func contextPin() { onPin?(); dismiss() }
-    @objc private func contextUpload() { onUpload?(); dismiss() }
     @objc private func contextOpenEditor() { openEditor() }
     @objc private func contextDelete() { onDelete?(); dismiss() }
     @objc private func contextCloseAll() { onCloseAll?() }
@@ -892,7 +888,6 @@ private class ThumbnailView: NSView {
     var onEdit:     (() -> Void)?
     /// Click on the image itself (outside the buttons).
     var onBodyClick: (() -> Void)?
-    var onUpload:   (() -> Void)?
     var onDelete:   (() -> Void)?
     var onCloseAll: (() -> Void)?
     var onSaveAll:  (() -> Void)?
@@ -934,7 +929,6 @@ private class ThumbnailView: NSView {
     private var closeBtnRect:  NSRect = .zero
     private var pinBtnRect:    NSRect = .zero
     private var editBtnRect:   NSRect = .zero
-    private var uploadBtnRect: NSRect = .zero
     private var copyBtnRect:   NSRect = .zero
     private var saveBtnRect:   NSRect = .zero
 
@@ -1032,8 +1026,7 @@ private class ThumbnailView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        var rects = [closeBtnRect, pinBtnRect, editBtnRect, copyBtnRect, saveBtnRect]
-        rects.insert(uploadBtnRect, at: 3)
+        let rects = [closeBtnRect, pinBtnRect, editBtnRect, copyBtnRect, saveBtnRect]
         let hit = rects.first { $0.contains(p) } ?? .zero
         if hit != hoveredRect {
             hoveredRect = hit
@@ -1090,12 +1083,11 @@ private class ThumbnailView: NSView {
         let cornerD = scaled(28, minimum: 18)
 
         // Corner button definitions: (center, symbol, keyPath to write rect)
-        var cornerDefs: [(NSPoint, String)] = [
+        let cornerDefs: [(NSPoint, String)] = [
             (NSPoint(x: r.minX + pad + cornerD/2, y: r.maxY - pad - cornerD/2), "xmark"),
             (NSPoint(x: r.maxX - pad - cornerD/2, y: r.maxY - pad - cornerD/2), "pin.fill"),
             (NSPoint(x: r.minX + pad + cornerD/2, y: r.minY + pad + cornerD/2), "pencil"),
         ]
-        cornerDefs.append((NSPoint(x: r.maxX - pad - cornerD/2, y: r.minY + pad + cornerD/2), "icloud.and.arrow.up"))
 
         var cornerRects: [NSRect] = []
         for (center, symbol) in cornerDefs {
@@ -1125,7 +1117,6 @@ private class ThumbnailView: NSView {
             closeBtnRect  = cornerRects[0]
             pinBtnRect    = cornerRects[1]
             editBtnRect   = cornerRects[2]
-            uploadBtnRect = cornerRects[3]
         }
 
         // Center action buttons: Copy + Save
@@ -1240,7 +1231,6 @@ private class ThumbnailView: NSView {
         if closeBtnRect.contains(p)  { onClose?();  return }
         if pinBtnRect.contains(p)    { onPin?();    return }
         if editBtnRect.contains(p)   { onEdit?();   return }
-        if uploadBtnRect.contains(p) { onUpload?(); return }
         if copyBtnRect.contains(p)   { onCopy?();   return }
         if saveBtnRect.contains(p)   { onSave?();   return }
 
@@ -1323,8 +1313,7 @@ private class ThumbnailView: NSView {
     }
 
     private func actionButtonRect(containing point: NSPoint) -> NSRect? {
-        var rects = [closeBtnRect, pinBtnRect, editBtnRect, copyBtnRect, saveBtnRect]
-        rects.insert(uploadBtnRect, at: 3)
+        let rects = [closeBtnRect, pinBtnRect, editBtnRect, copyBtnRect, saveBtnRect]
         return rects.first { !$0.isEmpty && $0.contains(point) }
     }
 
