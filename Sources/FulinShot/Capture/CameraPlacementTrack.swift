@@ -21,33 +21,49 @@ nonisolated struct CameraPlacementTrack: Equatable, Sendable {
         var centerX: Double
         var centerY: Double
         var size: Double
+        /// 0 = the bubble, 1 = the camera fills the whole recording
+        /// (the owner clicked the bubble to cut to a full-frame shot).
+        /// Fractions are the toggle animation.
+        var fill: Double
 
-        init(time: Double, centerX: Double, centerY: Double, size: Double) {
+        init(time: Double, centerX: Double, centerY: Double, size: Double, fill: Double = 0) {
             self.time = time
             self.centerX = centerX
             self.centerY = centerY
             self.size = size
+            self.fill = fill
         }
 
-        private enum CodingKeys: String, CodingKey { case time = "t", centerX = "x", centerY = "y", size = "s" }
+        private enum CodingKeys: String, CodingKey { case time = "t", centerX = "x", centerY = "y", size = "s", fill = "f" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             time = c.decode(.time, or: 0)
             centerX = c.decode(.centerX, or: 0.5)
             centerY = c.decode(.centerY, or: 0.5)
             size = c.decode(.size, or: 0.2)
+            fill = c.decode(.fill, or: 0)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(time, forKey: .time)
+            try c.encode(centerX, forKey: .centerX)
+            try c.encode(centerY, forKey: .centerY)
+            try c.encode(size, forKey: .size)
+            // Older readers ignore the key; files without full-frame cuts stay unchanged.
+            if fill > 0 { try c.encode(fill, forKey: .fill) }
         }
 
         /// A bubble `frame` inside `bounds`, both in AppKit screen coordinates
         /// (bottom-left origin), as a sample at `time`.
-        static func normalized(frame: CGRect, in bounds: CGRect, time: Double) -> Sample? {
+        static func normalized(frame: CGRect, in bounds: CGRect, time: Double, fill: Double = 0) -> Sample? {
             let short = min(bounds.width, bounds.height)
             guard bounds.width > 0, bounds.height > 0, short > 0 else { return nil }
             let x = (frame.midX - bounds.minX) / bounds.width
             let y = (bounds.maxY - frame.midY) / bounds.height
             let s = frame.width / short
             guard x.isFinite, y.isFinite, s.isFinite, s > 0 else { return nil }
-            return Sample(time: time, centerX: Double(x), centerY: Double(y), size: Double(s))
+            return Sample(time: time, centerX: Double(x), centerY: Double(y), size: Double(s), fill: fill)
         }
 
         var isValid: Bool {
@@ -57,7 +73,7 @@ nonisolated struct CameraPlacementTrack: Equatable, Sendable {
         /// Clamped into the ranges the renderer accepts.
         var sanitized: Sample {
             Sample(time: time, centerX: min(max(centerX, 0), 1), centerY: min(max(centerY, 0), 1),
-                   size: min(max(size, 0.01), 1))
+                   size: min(max(size, 0.01), 1), fill: fill.isFinite ? min(max(fill, 0), 1) : 0)
         }
     }
 
@@ -99,7 +115,8 @@ nonisolated struct CameraPlacementTrack: Equatable, Sendable {
         guard span > 0, span <= Self.interpolationGap else { return a }
         let k = (time - a.time) / span
         return Sample(time: time, centerX: a.centerX + (b.centerX - a.centerX) * k,
-                      centerY: a.centerY + (b.centerY - a.centerY) * k, size: a.size + (b.size - a.size) * k)
+                      centerY: a.centerY + (b.centerY - a.centerY) * k, size: a.size + (b.size - a.size) * k,
+                      fill: a.fill + (b.fill - a.fill) * k)
     }
 
     // MARK: File

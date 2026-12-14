@@ -73,8 +73,18 @@ class WebcamOverlay: NSPanel {
     private var isInteracting = false
     private var hideHandleWork: DispatchWorkItem?
 
-    /// Called with the new screen frame while the user moves or resizes the bubble.
+    /// Called with the new screen frame while the user moves or resizes the bubble
+    /// (and on every step of the full-frame toggle animation).
     var onFrameChanged: ((NSRect) -> Void)?
+
+    /// 0 = the small bubble, 1 = the camera fills the whole recorded area
+    /// (rectangle, no circle mask). Between the two while the toggle animates.
+    private(set) var fullFrameProgress: CGFloat = 0
+    private var fullFrameTarget = false
+    private var fullFrameTimer: Timer?
+    /// The bubble's own frame, restored when leaving full frame.
+    private var bubbleFrame: NSRect = .zero
+    private static let fullFrameDuration: TimeInterval = 0.25
 
     init(screen: NSScreen) {
         super.init(
@@ -113,6 +123,9 @@ class WebcamOverlay: NSPanel {
                    freeCenter: CGPoint? = nil) {
         constraintRect = recordingRect
         currentShape = shape
+        fullFrameTimer?.invalidate()
+        fullFrameProgress = 0
+        fullFrameTarget = false
         let s = WebcamPlacement.fittedSize(size, in: recordingRect)
         let frame: NSRect
         if let freeCenter {
@@ -128,6 +141,10 @@ class WebcamOverlay: NSPanel {
     /// Applies a new square frame and keeps mask, preview, handle and shadow in step.
     private func applyBubbleFrame(_ frame: NSRect, notify: Bool = true) {
         currentSize = frame.width
+        bubbleFrame = frame
+        fullFrameProgress = 0
+        fullFrameTimer?.invalidate()
+        fullFrameTarget = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         setFrame(frame, display: true)
@@ -218,23 +235,76 @@ class WebcamOverlay: NSPanel {
         if !draggable { setHovered(false) }
     }
 
+    // MARK: - Full-frame toggle
+
+    var isFullFrame: Bool { fullFrameTarget }
+
+    /// Click on the bubble: cut between the small bubble and the camera
+    /// filling the recorded area. Each animation step goes through
+    /// `onFrameChanged`, so the recorder logs it for the editor, and the
+    /// window itself is what the screen capture sees.
+    func toggleFullFrame() {
+        guard constraintRect.width > 0, constraintRect.height > 0 else { return }
+        fullFrameTarget.toggle()
+        resizeGesture = nil
+        isInteracting = false
+        resizeHandle.isHidden = true
+        let start = fullFrameProgress
+        let end: CGFloat = fullFrameTarget ? 1 : 0
+        let began = CACurrentMediaTime()
+        fullFrameTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            let t = min(1, (CACurrentMediaTime() - began) / Self.fullFrameDuration)
+            let eased = t * t * (3 - 2 * t)  // smoothstep
+            self.applyFullFrame(progress: start + (end - start) * CGFloat(eased))
+            if t >= 1 {
+                timer.invalidate()
+                self.fullFrameTimer = nil
+                if !self.fullFrameTarget, !self.isHovered { self.scheduleHandleHide() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fullFrameTimer = timer
+    }
+
+    private func applyFullFrame(progress: CGFloat) {
+        fullFrameProgress = progress
+        func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+        let from = bubbleFrame, to = constraintRect
+        let frame = NSRect(x: lerp(from.minX, to.minX), y: lerp(from.minY, to.minY),
+                           width: lerp(from.width, to.width), height: lerp(from.height, to.height))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setFrame(frame, display: true)
+        applyShapeMask()
+        previewLayer?.frame = containerView.bounds
+        layoutResizeHandle()
+        CATransaction.commit()
+        invalidateShadow()
+        onFrameChanged?(frame)
+    }
+
     // MARK: - Move & resize
 
     private var dragOffset: NSPoint = .zero
     private var resizeGesture: WebcamPlacement.ResizeGesture?
 
     fileprivate func beginMove(at mouse: NSPoint) {
+        guard fullFrameProgress == 0, !fullFrameTarget else { return }
         isInteracting = true
         dragOffset = NSPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY)
     }
 
     fileprivate func move(to mouse: NSPoint) {
+        guard isInteracting, fullFrameProgress == 0 else { return }
         var f = frame
         f.origin = NSPoint(x: mouse.x - dragOffset.x, y: mouse.y - dragOffset.y)
         applyBubbleFrame(WebcamPlacement.clamped(f, to: constraintRect))
     }
 
     fileprivate func endMove() {
+        guard isInteracting else { return }
         isInteracting = false
         if WebcamPlacement.snapsToCorners,
            let corner = WebcamPlacement.snapCorner(for: frame, in: constraintRect) {
@@ -246,6 +316,7 @@ class WebcamOverlay: NSPanel {
     }
 
     fileprivate func beginResize(at mouse: NSPoint) {
+        guard fullFrameProgress == 0, !fullFrameTarget else { return }
         isInteracting = true
         resizeGesture = WebcamPlacement.ResizeGesture(frame: frame, mouse: mouse, bounds: constraintRect)
     }
@@ -264,7 +335,7 @@ class WebcamOverlay: NSPanel {
 
     /// Pinch / ⌥-scroll resize around the bubble's center.
     fileprivate func scale(by delta: CGFloat) {
-        guard delta.isFinite, delta != 0 else { return }
+        guard delta.isFinite, delta != 0, fullFrameProgress == 0, !fullFrameTarget else { return }
         let center = NSPoint(x: frame.midX, y: frame.midY)
         applyBubbleFrame(WebcamPlacement.frame(center: center, size: currentSize + delta, in: constraintRect))
         persistPlacement()
@@ -288,7 +359,7 @@ class WebcamOverlay: NSPanel {
         if hovered {
             hideHandleWork?.cancel()
             hideHandleWork = nil
-            resizeHandle.isHidden = ignoresMouseEvents
+            resizeHandle.isHidden = ignoresMouseEvents || fullFrameProgress > 0 || fullFrameTarget
         } else if !isInteracting {
             scheduleHandleHide()
         }
@@ -378,18 +449,16 @@ class WebcamOverlay: NSPanel {
     private func applyShapeMask() {
         guard let layer = containerView.layer else { return }
         let bounds = containerView.bounds
+        let p = fullFrameProgress
 
         // Remove old sublayers except preview
         layer.sublayers?.removeAll { $0 !== previewLayer }
 
-        let path: CGPath
-        switch currentShape {
-        case .circle:
-            path = CGPath(ellipseIn: bounds, transform: nil)
-        case .roundedRect:
-            let radius = currentSize / 5
-            path = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        }
+        // Corner radius shrinks to zero as the camera grows to fill the area.
+        let short = min(bounds.width, bounds.height)
+        let baseRadius = currentShape == .circle ? short / 2 : currentSize / 5
+        let radius = min(baseRadius * (1 - p), short / 2)
+        let path = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
         // Clip mask
         let mask = CAShapeLayer()
@@ -402,6 +471,7 @@ class WebcamOverlay: NSPanel {
         border.fillColor = nil
         border.strokeColor = NSColor.white.withAlphaComponent(0.5).cgColor
         border.lineWidth = 2
+        border.opacity = Float(1 - p)
         layer.addSublayer(border)
     }
 }
@@ -428,9 +498,32 @@ private class WebcamContainerView: NSView {
     override func mouseEntered(with event: NSEvent) { panel?.setHovered(true) }
     override func mouseExited(with event: NSEvent) { panel?.setHovered(false) }
 
-    override func mouseDown(with event: NSEvent) { panel?.beginMove(at: NSEvent.mouseLocation) }
-    override func mouseDragged(with event: NSEvent) { panel?.move(to: NSEvent.mouseLocation) }
-    override func mouseUp(with event: NSEvent) { panel?.endMove() }
+    /// A press that moves less than this many points is a click (toggles
+    /// full frame); beyond it the press becomes a drag that moves the bubble.
+    private static let dragThreshold: CGFloat = 4
+    private var pressStart: NSPoint?
+    private var isDragging = false
+
+    override func mouseDown(with event: NSEvent) {
+        pressStart = NSEvent.mouseLocation
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = pressStart else { return }
+        let now = NSEvent.mouseLocation
+        if !isDragging {
+            guard hypot(now.x - start.x, now.y - start.y) >= Self.dragThreshold else { return }
+            isDragging = true
+            panel?.beginMove(at: start)
+        }
+        panel?.move(to: now)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressStart = nil; isDragging = false }
+        if isDragging { panel?.endMove() } else if pressStart != nil { panel?.toggleFullFrame() }
+    }
 
     override func magnify(with event: NSEvent) {
         guard let panel else { return }

@@ -451,7 +451,19 @@ nonisolated enum VideoSceneRenderer {
             let c = layout.canvasPoint(forContent: CGPoint(x: sample.centerX, y: sample.centerY))
             let x = min(max(c.x - bw / 2, 0), W - bw)
             let yTop = min(max(c.y - bh / 2, 0), H - bh)
-            return CGRect(x: x, y: H - yTop - bh, width: bw, height: bh)
+            let bubble = CGRect(x: x, y: H - yTop - bh, width: bw, height: bh)
+            guard sample.fill > 0.0001 else { return bubble }
+            // Cut to a full-frame shot: grow to the recorded content's rectangle.
+            let topLeft = layout.canvasPoint(forContent: .zero)
+            let bottomRight = layout.canvasPoint(forContent: CGPoint(x: 1, y: 1))
+            let full = CGRect(x: min(topLeft.x, bottomRight.x), y: H - max(topLeft.y, bottomRight.y),
+                              width: abs(bottomRight.x - topLeft.x), height: abs(bottomRight.y - topLeft.y))
+                .intersection(CGRect(x: 0, y: 0, width: W, height: H))
+            guard !full.isNull, full.width > 1, full.height > 1 else { return bubble }
+            let k = CGFloat(min(sample.fill, 1))
+            return CGRect(x: bubble.minX + (full.minX - bubble.minX) * k, y: bubble.minY + (full.minY - bubble.minY) * k,
+                          width: bubble.width + (full.width - bubble.width) * k,
+                          height: bubble.height + (full.height - bubble.height) * k)
         }
 
         let size = CGFloat(style.size) * short * shrink
@@ -483,7 +495,11 @@ nonisolated enum VideoSceneRenderer {
             .concatenating(CGAffineTransform(scaleX: fill, y: fill))
             .concatenating(CGAffineTransform(translationX: rect.midX - tw / 2, y: rect.midY - th / 2)))
             .cropped(to: rect)
-        let radius: CGFloat = style.shape == .circle ? min(rect.width, rect.height) / 2 : min(rect.width, rect.height) * 0.16
+        let cutFill: CGFloat = style.followsRecording ? CGFloat(layer.placement?.sample(at: time)?.fill ?? 0) : 0
+        // A full-frame cut squares off the corners as the camera grows.
+        let styleRadius: CGFloat = style.shape == .circle ? min(rect.width, rect.height) / 2 : min(rect.width, rect.height) * 0.16
+        let radius = styleRadius * (1 - min(max(cutFill, 0), 1))
+        let showsRim = cutFill < 0.999
         let mask = CIFilter.roundedRectangleGenerator()
         mask.extent = rect
         mask.radius = Float(radius)
@@ -512,7 +528,7 @@ nonisolated enum VideoSceneRenderer {
         rim.extent = rect.insetBy(dx: -max(1, short * 0.002), dy: -max(1, short * 0.002))
         rim.radius = Float(radius + max(1, short * 0.002))
         rim.color = CIColor(red: 1, green: 1, blue: 1, alpha: 0.35)
-        if let rimImage = rim.outputImage { output = rimImage.composited(over: output) }
+        if showsRim, let rimImage = rim.outputImage { output = rimImage.composited(over: output) }
         bubble = bubble.composited(over: output)
         return bubble
     }
