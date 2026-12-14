@@ -111,6 +111,17 @@ enum Bench {
     private static func sleep(_ ms: Int) async { try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000) }
 
     private static func oneRun(startCapture: @escaping () -> Void) async {
+        // 0. capture backends in isolation (no overlay), for attribution
+        do {
+            let t0 = now()
+            let ctx = ScreenCaptureManager.makeImmediateCaptureContext()
+            let shots = ScreenCaptureManager.captureAllScreensImmediately(context: ctx)
+            emit("backend.cgwindowlist_all_screens", (now() - t0) * 1000, "n=\(shots.count)")
+            let t1 = now()
+            let sck = await ScreenCaptureManager.captureAllScreensImmediatelySCK(priorityScreen: NSScreen.main)
+            emit("backend.sck_all_screens", (now() - t1) * 1000, "n=\(sck?.count ?? -1)")
+            await sleep(200)
+        }
         // 1. hotkey -> overlay visible
         let controller: OverlayWindowController = await withCheckedContinuation { cont in
             interactiveWaiter = { c in
@@ -162,7 +173,7 @@ enum Bench {
             await sleep(100)
             PopoverHelper.dismiss()
             anchor.removeFromSuperview()
-            await sleep(150)
+            await sleep(400)  // PopoverHelper.wasRecentlyDismissed is 0.25 s
         }
 
         // 4. Cmd+C path: confirm -> pasteboard written
