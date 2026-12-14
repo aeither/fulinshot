@@ -72,7 +72,8 @@ enum ToolbarCustomAction: Int {
     }
 
     static var bottomToolbarActions: [ToolbarCustomAction] {
-        [.invertColors, .effects, .removeBackground]
+        // Invert removed for lean UX; Adjust + Remove Background stay.
+        [.effects, .removeBackground]
     }
 
     static var rightToolbarActions: [ToolbarCustomAction] {
@@ -157,22 +158,33 @@ enum ToolbarActionPreferences {
         ToolbarCustomAction.allKnownActions.map(\.rawValue)
     }
 
+    /// Lean defaults: no Invert Colors. Effects and Remove Background stay.
     static var defaultEnabledRawValues: [Int] {
-        allKnownRawValues
+        allKnownRawValues.filter { $0 != ToolbarCustomAction.invertColors.rawValue }
     }
 
     static func enabledRawValuesAfterMigration() -> [Int]? {
+        let leanKey = "fulinshotLeanActionsV1"
+        if !UserDefaults.standard.bool(forKey: leanKey) {
+            UserDefaults.standard.set(defaultEnabledRawValues, forKey: enabledDefaultsKey)
+            UserDefaults.standard.set(allKnownRawValues, forKey: knownDefaultsKey)
+            UserDefaults.standard.set(true, forKey: leanKey)
+            return defaultEnabledRawValues
+        }
+
         var enabledActions = UserDefaults.standard.array(forKey: enabledDefaultsKey) as? [Int]
         let knownActionTags = UserDefaults.standard.array(forKey: knownDefaultsKey) as? [Int]
         let newTags = allKnownRawValues.filter { !(knownActionTags ?? []).contains($0) }
 
         if !newTags.isEmpty {
             if enabledActions == nil {
-                enabledActions = allKnownRawValues
+                enabledActions = defaultEnabledRawValues
             } else if knownActionTags == nil {
                 // Upgrading from a version before knownActionTags tracking was added.
             } else {
-                enabledActions = enabledActions! + newTags
+                // Don't auto-enable Invert Colors on upgrades.
+                let additions = newTags.filter { $0 != ToolbarCustomAction.invertColors.rawValue }
+                enabledActions = enabledActions! + additions
             }
             UserDefaults.standard.set(enabledActions, forKey: enabledDefaultsKey)
             UserDefaults.standard.set(allKnownRawValues, forKey: knownDefaultsKey)
@@ -361,45 +373,51 @@ class ToolbarLayout {
 
         var buttons: [ToolbarButton] = []
 
-        // Get enabled tools from UserDefaults — migrate: only add tools that are brand-new.
-        // Track introduced tools in `knownToolRawValues` so user-disabled tools are never re-enabled.
+        // Lean tool set. Owner doesn't use line / marker / spotlight / loupe / measure;
+        // they stay in AnnotationTool for saved annotations but are not shown.
+        let leanTools: [AnnotationTool] = [
+            .select, .pencil, .arrow, .rectangle, .ellipse, .text, .number,
+            .pixelate, .stamp, .colorSampler,
+        ]
+        let leanKey = "fulinshotLeanToolsV1"
         let allKnownToolRawValues = AnnotationTool.allCases
             .filter { $0 != .translateOverlay }
             .map { $0.rawValue }
+        let leanRawValues = leanTools.map(\.rawValue)
         var enabledRawValues = UserDefaults.standard.array(forKey: "enabledTools") as? [Int]
-        let knownToolRawValues = UserDefaults.standard.array(forKey: "knownToolRawValues") as? [Int]
-        let newToolRaws = allKnownToolRawValues.filter { !(knownToolRawValues ?? []).contains($0) }
-        if !newToolRaws.isEmpty {
-            if enabledRawValues == nil {
-                // Fresh install: enable everything.
-                enabledRawValues = allKnownToolRawValues
-            } else if knownToolRawValues == nil {
-                // Upgrading from a version before knownToolRawValues tracking was added.
-                // Respect the existing enabledTools as-is; just mark all current tools as known.
-            } else {
-                // Normal upgrade: new tools introduced — add them enabled by default.
-                enabledRawValues = (enabledRawValues! + newToolRaws)
-            }
+        if !UserDefaults.standard.bool(forKey: leanKey) {
+            enabledRawValues = leanRawValues
             UserDefaults.standard.set(enabledRawValues, forKey: "enabledTools")
             UserDefaults.standard.set(allKnownToolRawValues, forKey: "knownToolRawValues")
+            UserDefaults.standard.set(true, forKey: leanKey)
+        } else {
+            let knownToolRawValues = UserDefaults.standard.array(forKey: "knownToolRawValues") as? [Int]
+            let newToolRaws = allKnownToolRawValues.filter { !(knownToolRawValues ?? []).contains($0) }
+            if !newToolRaws.isEmpty {
+                if enabledRawValues == nil {
+                    enabledRawValues = leanRawValues
+                } else if knownToolRawValues == nil {
+                    // Pre-tracking upgrade: leave enabledTools alone.
+                } else {
+                    // Only auto-enable tools that are in the lean set.
+                    enabledRawValues = enabledRawValues! + newToolRaws.filter { leanRawValues.contains($0) }
+                }
+                UserDefaults.standard.set(enabledRawValues, forKey: "enabledTools")
+                UserDefaults.standard.set(allKnownToolRawValues, forKey: "knownToolRawValues")
+            }
         }
 
         let tools: [(AnnotationTool, String, String)] = [
             (.select, "cursorarrow", L("Select & Move")),
             (.pencil, "scribble", L("Pencil (Draw)")),
-            (.line, "line.diagonal", L("Line")),
             (.arrow, "arrow.up.right", L("Arrow")),
             (.rectangle, "rectangle", L("Rectangle")),
             (.ellipse, "oval", L("Ellipse")),
-            (.marker, "highlighter", L("Marker")),
             (.text, "_custom.text", L("Text")),
             (.number, "1.circle.fill", L("Number")),
             (.pixelate, "_custom.checkerboard", L("Censor (Pixelate / Blur / Solid)")),
-            (.highlight, "sun.max", L("Highlight (Spotlight)")),
-            (.loupe, "magnifyingglass", L("Magnify (Loupe)")),
             (.stamp, "face.smiling", L("Stamp / Emoji")),
             (.colorSampler, "eyedropper", L("Color Picker")),
-            (.measure, "ruler", L("Measure")),
         ]
 
         for (tool, symbol, tip) in tools {

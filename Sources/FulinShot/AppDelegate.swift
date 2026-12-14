@@ -294,9 +294,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Bench.lm("signal_handlers")
         #endif
 
-        // Load the accurate OCR model now: a cold compile takes up to a minute
-        // on macOS 27 and would otherwise land on the first real OCR request.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+        // Load the accurate OCR model immediately. A cold compile takes up to a
+        // minute on macOS 27; waiting 3s before prewarm just burns that budget
+        // on the first real OCR if the user acts quickly after launch.
+        DispatchQueue.global(qos: .userInitiated).async {
             OCRServiceClient.shared.prewarm()
         }
 

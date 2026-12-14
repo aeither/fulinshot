@@ -5,7 +5,7 @@ class OCRResultController: NSObject {
     private var window: NSPanel?
     private var textView: ScopedUndoTextView?
     private var translationTextView: NSTextView?
-    private var translationBlock: NSStackView?
+    private var translationBlock: NSView?
     private var translationTitle: NSTextField?
     private var statusLabel: NSTextField?
     private var translateButton: NSButton?
@@ -184,6 +184,8 @@ class OCRResultController: NSObject {
         let qrSectionH = qrCodes.isEmpty ? CGFloat(0) : min(CGFloat(46 + qrCodes.count * 36), 168)
 
         // Text blocks: original on top, translation below (hidden until it exists).
+        // Frame layout — not NSStackView.fillEqually — because a hidden sibling
+        // there collapses the visible text view to zero height on macOS 26/27.
         let textAreaY = footerH + 1
         let textAreaH = H - headerH - 1 - footerH - 1 - qrSectionH
 
@@ -203,12 +205,13 @@ class OCRResultController: NSObject {
         self.translationBlock = translation.block
         self.translationTitle = translation.title
 
-        let blocks = NSStackView(views: [original.block, translation.block])
-        blocks.orientation = .vertical
-        blocks.distribution = .fillEqually
-        blocks.spacing = 0
-        blocks.frame = NSRect(x: rightX, y: textAreaY + qrSectionH, width: rightW, height: textAreaH)
+        let blocks = TextBlocksHost(frame: NSRect(x: rightX, y: textAreaY + qrSectionH, width: rightW, height: textAreaH))
         blocks.autoresizingMask = [.width, .height]
+        blocks.originalBlock = original.block
+        blocks.translationBlock = translation.block
+        blocks.addSubview(original.block)
+        blocks.addSubview(translation.block)
+        blocks.relayout()
         cv.addSubview(blocks)
 
         if !qrCodes.isEmpty {
@@ -226,18 +229,24 @@ class OCRResultController: NSObject {
     }
 
     private func makeTextBlock(title: String, editable: Bool)
-        -> (block: NSStackView, textView: NSTextView, title: NSTextField) {
+        -> (block: NSView, textView: NSTextView, title: NSTextField) {
+        let block = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
+        label.frame = NSRect(x: 14, y: 100 - 22, width: 72, height: 16)
+        label.autoresizingMask = [.width, .minYMargin]
+        block.addSubview(label)
 
-        let scrollView = NSScrollView()
+        let scrollView = NSScrollView(frame: NSRect(x: 8, y: 4, width: 88, height: 72))
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
+        scrollView.autoresizingMask = [.width, .height]
 
-        let tv: NSTextView = editable ? ScopedUndoTextView(frame: .zero) : NSTextView(frame: .zero)
+        let tv: NSTextView = editable ? ScopedUndoTextView(frame: scrollView.bounds) : NSTextView(frame: scrollView.bounds)
         tv.isEditable = editable
         tv.isSelectable = true
         tv.isRichText = false
@@ -247,19 +256,56 @@ class OCRResultController: NSObject {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.textContainer?.widthTracksTextView = true
+        tv.minSize = NSSize(width: 0, height: 0)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.autoresizingMask = [.width]
         tv.drawsBackground = false
         tv.usesFindBar = true
         scrollView.documentView = tv
+        block.addSubview(scrollView)
 
-        let block = NSStackView(views: [label, scrollView])
-        block.orientation = .vertical
-        block.alignment = .leading
-        block.spacing = 2
-        block.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 4, right: 4)
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.widthAnchor.constraint(equalTo: block.widthAnchor, constant: -18).isActive = true
         return (block, tv, label)
+    }
+
+    /// Keeps original text full-height until a translation appears, then splits 50/50.
+    private final class TextBlocksHost: NSView {
+        var originalBlock: NSView?
+        var translationBlock: NSView?
+
+        override func layout() {
+            super.layout()
+            relayout()
+        }
+
+        func relayout() {
+            guard let originalBlock else { return }
+            let showTranslation = translationBlock?.isHidden == false
+            if showTranslation, let translationBlock {
+                let half = floor(bounds.height / 2)
+                translationBlock.frame = NSRect(x: 0, y: 0, width: bounds.width, height: half)
+                originalBlock.frame = NSRect(x: 0, y: half, width: bounds.width, height: bounds.height - half)
+                // Title labels sit at the top of each block via minYMargin.
+                for block in [originalBlock, translationBlock] {
+                    for sub in block.subviews {
+                        if sub is NSTextField {
+                            sub.frame = NSRect(x: 14, y: block.bounds.height - 22, width: block.bounds.width - 28, height: 16)
+                        } else if sub is NSScrollView {
+                            sub.frame = NSRect(x: 8, y: 4, width: block.bounds.width - 12, height: max(0, block.bounds.height - 28))
+                        }
+                    }
+                }
+            } else {
+                originalBlock.frame = bounds
+                for sub in originalBlock.subviews {
+                    if sub is NSTextField {
+                        sub.frame = NSRect(x: 14, y: bounds.height - 22, width: bounds.width - 28, height: 16)
+                    } else if sub is NSScrollView {
+                        sub.frame = NSRect(x: 8, y: 4, width: bounds.width - 12, height: max(0, bounds.height - 28))
+                    }
+                }
+                translationBlock?.frame = .zero
+            }
+        }
     }
 
     private func makeQRCodeSection(qrCodes: [QRCodePayload], frame: NSRect) -> NSView {
@@ -434,6 +480,7 @@ class OCRResultController: NSObject {
                 self.translationTextView?.string = outcome.text
                 self.translationTitle?.stringValue = L("Translation") + " (" + outcome.pair.displayName + ")"
                 self.translationBlock?.isHidden = false
+                (self.translationBlock?.superview as? TextBlocksHost)?.relayout()
                 self.setBusy(false, message: outcome.engine.rawValue)
                 self.updateCopyButton()
                 NSPasteboard.general.clearContents()

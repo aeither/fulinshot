@@ -81,20 +81,12 @@ class SettingsWindowController: NSWindowController, NSWindowDelegate {
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
 
-        let credit = NSTextField(labelWithString: "Based on macshot by sw33tLie (GPL-3.0)")
-        credit.font = .systemFont(ofSize: 11)
-        credit.textColor = .tertiaryLabelColor
-        credit.translatesAutoresizingMaskIntoConstraints = false
-
         content.addSubview(grid)
-        content.addSubview(credit)
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
             grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
-            credit.topAnchor.constraint(greaterThanOrEqualTo: grid.bottomAnchor, constant: 20),
-            credit.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            credit.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
         ])
     }
 

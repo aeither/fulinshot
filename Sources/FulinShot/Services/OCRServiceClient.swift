@@ -287,12 +287,12 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
                 OCRCharacterBoxes.union(text: line.text, boxes: line.characterBoxes, range: range)
             })
         }
-        if Self.containsText(lines) || !request.fastAllowed {
+        if Self.containsText(lines) || !request.fastAllowed || Self.needsAccurateScript(request.languages) {
             request.finish(lines, nil, .service)
             return
         }
         // Nothing found: either there's no text, or the accurate model has
-        // failed silently (seen on macOS 27). Ask the fast model.
+        // failed silently (seen on macOS 27). Ask the fast model (Latin only).
         runFast(request.image, languages: request.languages) { [weak self] result, error in
             if Self.containsText(result) {
                 self?.queue.async { self?.replaceService() }
@@ -305,6 +305,10 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
 
     private func softTimeoutExpired(attempt: UInt64) {
         guard let request = pending[attempt] else { return }
+        // Owner's language list includes Chinese and Vietnamese. The fast model
+        // can't read those; accepting its Latin-only answer would drop the CJK
+        // on a mixed screen. Keep waiting for the accurate service.
+        guard !Self.needsAccurateScript(request.languages) else { return }
         runFast(request.image, languages: request.languages) { [weak self] lines, _ in
             self?.queue.async {
                 // The service may have answered while the fast model ran.
@@ -329,9 +333,14 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
 
     /// Answers from the fast model after the accurate one failed or isn't
     /// available. Plausible text is returned; empty or garbled output is an
-    /// error, because after a failure "no text" would be a guess.
+    /// error, because after a failure "no text" would be a guess. Skipped when
+    /// the request needs Chinese/Vietnamese — the fast model can't read them.
     private func answerFromFast(_ request: Pending, route: Route) {
         guard request.fastAllowed else {
+            request.finish([], ClientError.unavailable, route)
+            return
+        }
+        if Self.needsAccurateScript(request.languages) {
             request.finish([], ClientError.unavailable, route)
             return
         }
@@ -481,6 +490,16 @@ nonisolated final class OCRServiceClient: @unchecked Sendable {
     private func runInProcess(_ image: CGImage, finish: Finish) {
         VisionOCR.performTextRecognitionInProcess(cgImage: image) { lines, error in
             finish(lines, error, .inProcess)
+        }
+    }
+
+    /// True when preferred languages include a script the fast model can't read
+    /// (Chinese, Vietnamese). Latin-only fallbacks would drop that text.
+    static func needsAccurateScript(_ languages: [String]) -> Bool {
+        languages.contains { id in
+            let lower = id.lowercased()
+            return lower.hasPrefix("zh") || lower.hasPrefix("vi")
+                || lower.contains("han") || lower.contains("viet")
         }
     }
 

@@ -6657,33 +6657,48 @@ class OverlayView: NSView {
         }
     }
 
-    /// Spinner centered on the selection while `isRecognizingText` is set.
+    /// Spinner + status centered on the selection while `isRecognizingText` is set.
     private func updateRecognitionIndicator() {
         guard isRecognizingText else {
             recognitionIndicator?.removeFromSuperview()
             recognitionIndicator = nil
             return
         }
-        let side: CGFloat = 56
+        let width: CGFloat = 220
+        let height: CGFloat = 72
         let container = recognitionIndicator ?? {
-            let view = NSView(frame: NSRect(x: 0, y: 0, width: side, height: side))
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
             view.wantsLayer = true
-            view.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.85).cgColor
+            view.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.9).cgColor
             view.layer?.cornerRadius = 12
             view.appearance = NSAppearance(named: .darkAqua)
-            let spinner = NSProgressIndicator(frame: NSRect(x: 12, y: 12, width: 32, height: 32))
+            let spinner = NSProgressIndicator(frame: NSRect(x: 16, y: (height - 20) / 2, width: 20, height: 20))
             spinner.style = .spinning
-            spinner.controlSize = .regular
+            spinner.controlSize = .small
             spinner.isIndeterminate = true
             spinner.startAnimation(nil)
             view.addSubview(spinner)
+            let label = NSTextField(labelWithString: L("Recognizing text…"))
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            label.textColor = .white
+            label.drawsBackground = false
+            label.isBezeled = false
+            label.frame = NSRect(x: 46, y: (height - 18) / 2, width: width - 58, height: 18)
+            label.tag = 9101
+            view.addSubview(label)
             addSubview(view)
             recognitionIndicator = view
+            // After 4s the model is probably still compiling — say so instead of a mute spinner.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak view] in
+                guard let self, self.isRecognizingText, let view, view === self.recognitionIndicator,
+                      let label = view.viewWithTag(9101) as? NSTextField else { return }
+                label.stringValue = L("Preparing OCR engine (first run)…")
+            }
             return view
         }()
-        let area = selectionRect.width >= side && selectionRect.height >= side ? selectionRect : bounds
-        container.setFrameOrigin(NSPoint(x: (area.midX - side / 2).rounded(),
-                                         y: (area.midY - side / 2).rounded()))
+        let area = selectionRect.width >= width && selectionRect.height >= height ? selectionRect : bounds
+        container.setFrameOrigin(NSPoint(x: (area.midX - width / 2).rounded(),
+                                         y: (area.midY - height / 2).rounded()))
     }
 
     private func applyPreSelectionLockAfterSelection() {

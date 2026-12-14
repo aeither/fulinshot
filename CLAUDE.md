@@ -1,6 +1,6 @@
 # FulinShot
 
-Personal fork of [macshot](https://github.com/sw33tLie/macshot) (GPL-3.0, by sw33tLie), detached from upstream
+Personal macOS capture tool (GPL-3.0). Detached from its upstream origins; keep LICENSE intact.
 (no git history, no upstream sync). Native macOS screenshot / annotation / recording menu-bar app. Swift + AppKit.
 
 ## Build & run (no Xcode required)
@@ -34,6 +34,10 @@ Personal fork of [macshot](https://github.com/sw33tLie/macshot) (GPL-3.0, by sw3
 - Menu bar dropdown: Capture Area, Capture OCR, Record Area, Recent Captures, Settings, Quit.
 - OCR languages: `VisionOCR.recognitionLanguageIdentifiers` (zh-Hans, zh-Hant, vi, en). Translate: Apple on-device
   (`TranslationService`), non-English → English, English → Simplified Chinese; Google fallback if a pack is missing.
+- Never accept the Latin-only fast OCR fallback when zh/vi are in the language list (mixed screens).
+- Lean annotate toolbar: select, pencil, arrow, rect, ellipse, text, number, censor, stamp, eyedropper.
+  Hidden: line, marker, highlight/spotlight, loupe, measure, invert colors.
+- Popovers are a reused borderless panel (`PopoverHelper`), not NSPopover — prewarmed ~1.5s after launch.
 - Removed features (don't reintroduce): uploads, scroll capture, screenshot Beautify, Sparkle, Offline variant.
 
 ## Tests
