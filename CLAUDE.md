@@ -14,6 +14,9 @@ Personal fork of [macshot](https://github.com/sw33tLie/macshot) (GPL-3.0, by sw3
 
 ## Layout
 
+- Minimum macOS 26 (no `#available` checks for older systems). `CGWindowListCreateImage` is called through
+  `Capture/LegacyWindowCapture.swift` because the SDK hides it from macOS 15+ targets.
+
 - `Package.swift` — targets: `FulinShot` (app, default actor isolation = MainActor, Swift 5 mode),
   `OCRService` (the `fulinshotOCR.xpc` helper), `OCRShared` (code used by both; declarations are `package`-access
   and re-exported into the app by `Sources/FulinShot/Exports.swift`), `FulinShotTests`.
@@ -70,10 +73,8 @@ Sources/FulinShot/
 │   ├── AutoRedactor.swift              # PII regex detection + Vision OCR → redaction annotations
 │   ├── TranslationOverlay.swift        # OCR → translate → overlay annotations
 │   ├── TranslationService.swift        # Google Translate API wrapper
-│   ├── VisionOCR.swift                 # Vision text recognition (compiled into the app AND the OCR service)
 │   ├── VisionOCR+Routing.swift         # App-only OCR entry points: performTextRecognition → OCRServiceClient
 │   ├── OCRServiceClient.swift          # Sends OCR to macshotOCR.xpc; timeouts, fast fallback, service replacement
-│   ├── OCRServiceProtocol.swift        # Shared XPC interface + wire format (also compiled into the service)
 │   ├── HotkeyManager.swift            # Global keyboard shortcut (Carbon RegisterEventHotKey)
 │   ├── KeyboardShortcutMatcher.swift   # Layout-aware character matching for shortcuts
 │   ├── ToolShortcutManager.swift       # Single-key overlay tool shortcuts
@@ -155,13 +156,10 @@ Sources/FulinShot/
 │       ├── CountdownView.swift                # Delay capture countdown display
 │       └── PermissionOnboardingController.swift  # First-run permission guide
 │
-├── Info.plist
-├── Assets.xcassets/
-└── Base.lproj/Main.storyboard
+└── Exports.swift                       # @_exported import OCRShared
 
-macshotOCRService/                      # macshotOCR.xpc target, embedded in Contents/XPCServices
-├── main.swift                          # NSXPCListener; serial Vision reads; exits on stuck request or dropped connection
-└── Info.plist                          # XPCService / ServiceType = Application
+Sources/OCRShared/                      # VisionOCR.swift + OCRServiceProtocol.swift (shared with the XPC service)
+Sources/OCRService/main.swift           # fulinshotOCR.xpc: NSXPCListener; serial Vision reads; exits on stuck request
 ```
 
 ### Component Overview
