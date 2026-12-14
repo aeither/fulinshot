@@ -19,10 +19,14 @@ package struct QRCodePayload: Equatable, Sendable {
 package struct OCRScanResult: Sendable {
     package let text: String
     package let qrCodes: [QRCodePayload]
+    /// Why recognition produced nothing (hard deadline, engine unavailable),
+    /// as opposed to "there is no text in the image". Shown to the user.
+    package let errorMessage: String?
 
-    package init(text: String, qrCodes: [QRCodePayload]) {
+    package init(text: String, qrCodes: [QRCodePayload], errorMessage: String? = nil) {
         self.text = text
         self.qrCodes = qrCodes
+        self.errorMessage = errorMessage
     }
 
     package var copyText: String {
@@ -61,12 +65,18 @@ package enum VisionOCR {
                 var request = RecognizeTextRequest()
                 request.recognitionLevel = recognitionLevel == .accurate ? .accurate : .fast
                 request.usesLanguageCorrection = true
+                // Keep detection on: with it off, Vietnamese diacritics were
+                // sometimes dropped even with vi-VT in the list (measured).
                 request.automaticallyDetectsLanguage = true
+                let supported = request.supportedRecognitionLanguages
                 let languages = recognitionLanguages(
                     preferred: preferredLanguages,
-                    supported: request.supportedRecognitionLanguages.map(\.maximalIdentifier))
+                    supported: supported.map(\.maximalIdentifier))
                 if !languages.isEmpty {
-                    request.recognitionLanguages = languages.map { Locale.Language(identifier: $0) }
+                    // Hand Vision the exact Locale.Language values it reports.
+                    request.recognitionLanguages = languages.compactMap { id in
+                        supported.first { $0.maximalIdentifier == id }
+                    }
                 }
                 let observations = try await request.perform(on: cgImage)
                 let lines = observations.compactMap { observation -> OCRTextObservation? in
@@ -103,9 +113,10 @@ package enum VisionOCR {
         request.recognitionLevel = recognitionLevel
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true
-        let languages = recognitionLanguages(
-            preferred: preferredLanguages,
-            supported: (try? request.supportedRecognitionLanguages()) ?? [])
+        // The fast model only reads Latin scripts; non-Latin entries are
+        // simply ignored by it.
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        let languages = recognitionLanguages(preferred: preferredLanguages, supported: supported)
         if !languages.isEmpty { request.recognitionLanguages = languages }
         return request
     }
@@ -126,21 +137,25 @@ package enum VisionOCR {
         }
     }
 
-    /// The user's languages: system order first, then macshot's own UI language.
+    /// THE recognition language list. Change it here and nowhere else.
+    ///
+    /// Owner reads Simplified and Traditional Chinese, Vietnamese and English,
+    /// and this Mac's system language is only en-US, so system-derived lists
+    /// ended up empty (English-only Vision). Order is Vision's priority order.
+    /// Measured on a mixed zh-Hans / zh-Hant / vi / en sample, every ordering
+    /// read identically with automatic detection on; Chinese first is kept
+    /// because Han text is what an English-first list mislabels on mixed lines
+    /// (#462), while Latin text is covered by the later vi and en entries.
+    package nonisolated static let recognitionLanguageIdentifiers = ["zh-Hans", "zh-Hant", "vi-VT", "en-US"]
+
     package nonisolated static func userLanguages() -> [String] {
-        var languages = Locale.preferredLanguages
-        if let app = UserDefaults.standard.string(forKey: "appLanguage"), app != "system", !app.isEmpty {
-            languages.append(app)
-        }
-        return languages
+        recognitionLanguageIdentifiers
     }
 
-    /// Languages to hand Vision, in priority order. Automatic detection alone
-    /// keeps English as the only recognition language, which garbles CJK on
-    /// lines that also contain Latin text (#462), and the order matters: the
-    /// user's own script has to come before English. Returns the user's
-    /// supported languages followed by English, or empty (Vision's default)
-    /// when that would just be English.
+    /// Resolves each wanted identifier to what Vision reports as supported
+    /// (same language and script; exact region preferred), keeping order.
+    /// Identifiers Vision doesn't know are skipped. Empty means "use Vision's
+    /// default".
     package nonisolated static func recognitionLanguages(preferred: [String], supported: [String]) -> [String] {
         struct Key: Equatable { let language: String; let script: String?; let region: String? }
         func key(_ identifier: String) -> Key? {
@@ -153,18 +168,12 @@ package enum VisionOCR {
         var result: [String] = []
         for identifier in preferred {
             guard let wanted = key(identifier) else { continue }
-            // Same language and script (zh-Hans vs zh-Hant), exact region first.
             let sameScript = candidates.filter { $0.1.language == wanted.language && $0.1.script == wanted.script }
             guard let match = sameScript.first(where: { $0.1.region == wanted.region }) ?? sameScript.first,
                   !result.contains(match.0) else { continue }
             result.append(match.0)
         }
-        if let english = candidates.first(where: { $0.1.language == "en" && $0.1.region == "US" })
-            ?? candidates.first(where: { $0.1.language == "en" }),
-           !result.contains(where: { key($0)?.language == "en" }) {
-            result.append(english.0)
-        }
-        return result.allSatisfy({ key($0)?.language == "en" }) ? [] : result
+        return result
     }
 
     package nonisolated static func detectQRCodes(cgImage: CGImage) -> [QRCodePayload] {
