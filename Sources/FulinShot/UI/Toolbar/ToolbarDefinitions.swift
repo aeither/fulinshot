@@ -77,7 +77,8 @@ enum ToolbarCustomAction: Int {
     }
 
     static var rightToolbarActions: [ToolbarCustomAction] {
-        [.share, .pin, .ocr, .translate, .record]
+        // Share removed for lean UX.
+        [.pin, .ocr, .translate, .record]
     }
 
     static var bottomSettingsActions: [ToolbarCustomAction] {
@@ -85,7 +86,7 @@ enum ToolbarCustomAction: Int {
     }
 
     static var rightSettingsActions: [ToolbarCustomAction] {
-        [.pin, .ocr, .autoRedact, .translate, .record, .share]
+        [.pin, .ocr, .autoRedact, .translate, .record]
     }
 
     var settingsLabel: String {
@@ -158,13 +159,21 @@ enum ToolbarActionPreferences {
         ToolbarCustomAction.allKnownActions.map(\.rawValue)
     }
 
-    /// Lean defaults: no Invert Colors. Effects and Remove Background stay.
+    /// Lean defaults: no Invert Colors, no Share.
     static var defaultEnabledRawValues: [Int] {
-        allKnownRawValues.filter { $0 != ToolbarCustomAction.invertColors.rawValue }
+        allKnownRawValues.filter {
+            $0 != ToolbarCustomAction.invertColors.rawValue
+                && $0 != ToolbarCustomAction.share.rawValue
+        }
     }
 
+    private static let disabledByDefault: Set<Int> = [
+        ToolbarCustomAction.invertColors.rawValue,
+        ToolbarCustomAction.share.rawValue,
+    ]
+
     static func enabledRawValuesAfterMigration() -> [Int]? {
-        let leanKey = "fulinshotLeanActionsV1"
+        let leanKey = "fulinshotLeanActionsV2"
         if !UserDefaults.standard.bool(forKey: leanKey) {
             UserDefaults.standard.set(defaultEnabledRawValues, forKey: enabledDefaultsKey)
             UserDefaults.standard.set(allKnownRawValues, forKey: knownDefaultsKey)
@@ -182,8 +191,7 @@ enum ToolbarActionPreferences {
             } else if knownActionTags == nil {
                 // Upgrading from a version before knownActionTags tracking was added.
             } else {
-                // Don't auto-enable Invert Colors on upgrades.
-                let additions = newTags.filter { $0 != ToolbarCustomAction.invertColors.rawValue }
+                let additions = newTags.filter { !disabledByDefault.contains($0) }
                 enabledActions = enabledActions! + additions
             }
             UserDefaults.standard.set(enabledActions, forKey: enabledDefaultsKey)

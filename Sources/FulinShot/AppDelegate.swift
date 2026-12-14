@@ -1006,39 +1006,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.pendingCaptureEntryTime = now
             os_log("HOTKEY CALLBACK FIRED at abs=%{public}.6f", log: timingLog, type: .info, now)
         }
+        // Kick SCK cache warm on the hotkey thread before the main-queue hop
+        // into startCapture, so shareable-content / rect capture is ready.
+        let kickCapture: () -> Void = {
+            stamp()
+            ScreenCaptureManager.prewarm()
+        }
         HotkeyManager.shared.registerAll(
             captureArea: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.captureScreenFromHotkey))
             },
             captureFullScreen: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.captureFullScreenFromHotkey))
             },
             recordArea: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.recordAreaFromHotkey))
             },
             recordScreen: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.recordFullScreenFromHotkey))
             },
             historyOverlay: { [weak self] in
                 DispatchQueue.main.async { self?.showHistoryOverlay() }
             },
             captureOCR: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.captureOCRFromHotkey))
             },
             quickCapture: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.quickCaptureFromHotkey))
             },
             openFromClipboard: { [weak self] in
                 DispatchQueue.main.async { self?.openImageFromClipboard() }
             },
             captureLastArea: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.captureLastAreaFromHotkey))
             },
             pinFromClipboard: { [weak self] in
@@ -1048,7 +1054,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { self?.clearHistorySilently() }
             },
             recordGIF: { [weak self] in
-                stamp()
+                kickCapture()
                 self?.perform(#selector(AppDelegate.recordGIFFromHotkey))
             }
         )

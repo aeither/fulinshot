@@ -72,14 +72,38 @@ package nonisolated enum OCRServicePixels {
     /// copy and send. Boxes are normalized, so scaling doesn't affect them.
     package static let maxDimension = 3200
 
-    /// Draws `image` into a tightly packed sRGB RGBA8 buffer, scaled down so
-    /// its longest side is at most `maxDimension`.
+    /// UI-text crops smaller than this (longest side, pixels) are upscaled
+    /// before packing. Full-screen / large selections are left alone so OCR
+    /// stays as fast as today. Measured: 2× on a ~400px crop helps accuracy
+    /// with little cost; 2× on a 1920px image multiplies Vision work ~4×.
+    package static let upscaleBelow = 720
+    package static let upscaleFactor = 2.0
+
+    /// Scale factor applied before packing: 2× for small crops, otherwise 1×
+    /// then clamp to `maxDimension`.
+    package static func recognitionScale(forImageWidth width: Int, height: Int,
+                                         upscaleBelow: Int = OCRServicePixels.upscaleBelow,
+                                         upscaleFactor: Double = OCRServicePixels.upscaleFactor,
+                                         maxDimension: Int = OCRServicePixels.maxDimension) -> Double {
+        let longest = max(width, height)
+        guard longest > 0 else { return 1 }
+        var scale = longest < upscaleBelow ? upscaleFactor : 1.0
+        let after = Double(longest) * scale
+        if after > Double(maxDimension) {
+            scale *= Double(maxDimension) / after
+        }
+        return scale
+    }
+
+    /// Draws `image` into a tightly packed sRGB RGBA8 buffer. Small crops are
+    /// upscaled; large images are only shrunk to `maxDimension`.
     package static func pack(_ image: CGImage, maxDimension: Int = OCRServicePixels.maxDimension)
         -> (data: Data, width: Int, height: Int, bytesPerRow: Int)? {
         guard image.width > 0, image.height > 0 else { return nil }
-        let shrink = min(1.0, Double(maxDimension) / Double(max(image.width, image.height)))
-        let width = max(1, Int((Double(image.width) * shrink).rounded()))
-        let height = max(1, Int((Double(image.height) * shrink).rounded()))
+        let scale = recognitionScale(forImageWidth: image.width, height: image.height,
+                                     maxDimension: maxDimension)
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
         let bytesPerRow = width * 4
         var data = Data(count: bytesPerRow * height)
         let drawn = data.withUnsafeMutableBytes { buffer -> Bool in

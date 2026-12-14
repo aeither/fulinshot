@@ -44,5 +44,12 @@ let package = Package(
             dependencies: ["FulinShot"],
             swiftSettings: appSettings
         ),
+        // Smoke checks for OCRShared. Command Line Tools ship neither XCTest nor
+        // Swift Testing; run with: swift run OCRSharedSmoke
+        .executableTarget(
+            name: "OCRSharedSmoke",
+            dependencies: ["OCRShared"],
+            swiftSettings: swiftSettings
+        ),
     ]
 )

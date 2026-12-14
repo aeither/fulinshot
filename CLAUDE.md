@@ -36,14 +36,21 @@ Personal macOS capture tool (GPL-3.0). Detached from its upstream origins; keep 
   (`TranslationService`), non-English → English, English → Simplified Chinese; Google fallback if a pack is missing.
 - Never accept the Latin-only fast OCR fallback when zh/vi are in the language list (mixed screens).
 - Lean annotate toolbar: select, pencil, arrow, rect, ellipse, text, number, censor, stamp, eyedropper.
-  Hidden: line, marker, highlight/spotlight, loupe, measure, invert colors.
+  Hidden: line, marker, highlight/spotlight, loupe, measure, invert colors, Share.
 - Popovers are a reused borderless panel (`PopoverHelper`), not NSPopover — prewarmed ~1.5s after launch.
 - Removed features (don't reintroduce): uploads, scroll capture, screenshot Beautify, Sparkle, Offline variant.
 
 ## Tests
 
-`Tests/FulinShotTests` are upstream XCTest suites. The Command Line Tools ship only Swift Testing, not XCTest,
-so they don't run here yet. New tests: write them with Swift Testing (`import Testing`, `@Test`, `#expect`).
+`Tests/FulinShotTests` are upstream XCTest suites and need full Xcode (CLT has neither XCTest nor the
+Swift Testing module). OCR/path smoke that runs on this Mac:
+
+```bash
+swift run OCRSharedSmoke
+```
+
+`OCRSharedSmoke` covers language list, small-crop 2× pack upscale, QR URL parsing, character-box union.
+OCR prep: crops with longest side < 720px are upscaled 2× in `OCRServicePixels.pack`; larger images unchanged.
 
 ## Architecture
 

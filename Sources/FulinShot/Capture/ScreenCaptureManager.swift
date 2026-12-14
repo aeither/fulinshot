@@ -26,9 +26,10 @@ class ScreenCaptureManager {
     /// Cached shareable content to avoid repeated (slow) enumeration.
     private static var cachedContent: SCShareableContent?
     private static var cachedContentTime: Date = .distantPast
-    /// Cache is valid for 2 seconds — long enough to survive the hotkey→capture gap,
-    /// short enough that display changes are picked up.
-    private static let cacheTTL: TimeInterval = 2.0
+    /// Cache is valid for 8 seconds — covers the hotkey → startCapture → SCK
+    /// fallback gap after `prewarm()` on the hotkey callback, without going
+    /// stale across display changes.
+    private static let cacheTTL: TimeInterval = 8.0
 
     /// Fetch shareable content, using a short-lived cache to avoid redundant enumeration.
     private static func shareableContent() async throws -> SCShareableContent {
