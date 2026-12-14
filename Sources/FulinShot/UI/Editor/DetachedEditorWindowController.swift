@@ -55,7 +55,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     private var defaultWindowTitle = ""
 
     /// Optional callbacks for whoever opened the editor (e.g. a floating preview).
-    struct Hooks {
+    nonisolated struct Hooks {
         /// Called after each successful save with the final image, its editable
         /// data and the history entry it was written to (nil if history is off).
         var onSaved: ((NSImage, CaptureAnnotationData?, String?) -> Void)?
@@ -815,7 +815,6 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
         autoSaveToHistoryIfNeeded(save)
     }
 
-    @available(macOS 14.0, *)
     func overlayViewDidRequestRemoveBackground() {
         guard let image = overlayView?.captureSelectedRegion(),
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }

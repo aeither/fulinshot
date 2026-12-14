@@ -17,7 +17,7 @@ let appSettings = swiftSettings + [.defaultIsolation(MainActor.self)]
 
 let package = Package(
     name: "FulinShot",
-    platforms: [.macOS("12.3")],
+    platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/ainame/Swift-WebP.git", exact: "0.5.0"),
     ],

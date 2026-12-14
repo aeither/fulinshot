@@ -84,7 +84,7 @@ enum VideoCaptionTranscriber {
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = false
         request.taskHint = .dictation
-        if #available(macOS 13.0, *) { request.addsPunctuation = true }
+        request.addsPunctuation = true
         let holder = RecognitionTaskHolder()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[CaptionTimeline.Word], Error>) in

@@ -22,12 +22,6 @@ enum TranslationService {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "translationProvider") }
     }
 
-    /// Whether Apple Translation is available on this system.
-    static var appleTranslationAvailable: Bool {
-        if #available(macOS 15.0, *) { return true }
-        return false
-    }
-
     /// Cached Apple language availability — populated on first check,
     /// reused instantly for subsequent popover opens.
     private static var cachedAppleAvailability: [String: Bool]?
@@ -74,7 +68,6 @@ enum TranslationService {
 
     /// Check which languages are available for Apple Translation.
     /// Returns a dict of language code → installed status.
-    @available(macOS 15.0, *)
     static func checkAppleLanguageAvailability(completion: @escaping ([String: Bool]) -> Void) {
         // Return cache immediately if available
         if let cached = cachedAppleAvailability {
@@ -151,7 +144,7 @@ enum TranslationService {
             return
         }
 
-        if #available(macOS 15.0, *), provider == .apple {
+        if provider == .apple {
             translateBatchApple(texts: texts, targetLang: targetLang, completion: completion)
         } else {
             translateBatchGoogle(texts: texts, targetLang: targetLang, completion: completion)
@@ -247,7 +240,6 @@ enum TranslationService {
 
     // MARK: - Apple Translation (macOS 15.0+ via SwiftUI bridge)
 
-    @available(macOS 15.0, *)
     private static func translateBatchApple(
         texts: [String],
         targetLang: String,
@@ -280,7 +272,6 @@ enum TranslationService {
     }
 
     /// Map our language codes to Apple's Locale.Language.
-    @available(macOS 15.0, *)
     private static func appleLocale(from code: String) -> Locale.Language {
         switch code {
         case "zh-CN": return Locale.Language(identifier: "zh-Hans")
@@ -295,7 +286,6 @@ enum TranslationService {
 
 /// Uses a hidden SwiftUI view with .translationTask() to obtain a TranslationSession.
 /// This is the supported way to use the Translation framework from AppKit.
-@available(macOS 15.0, *)
 @MainActor
 final class TranslationBridge: ObservableObject {
     static let shared = TranslationBridge()
@@ -390,7 +380,6 @@ final class TranslationBridge: ObservableObject {
     }
 }
 
-@available(macOS 15.0, *)
 private struct TranslationBridgeView: View {
     @ObservedObject var bridge: TranslationBridge
 

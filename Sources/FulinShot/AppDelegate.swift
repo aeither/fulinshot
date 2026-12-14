@@ -840,16 +840,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         registerHotkey()
 
         // Launch-at-login: sync the login item to the imported value.
-        if #available(macOS 13.0, *) {
-            let enabled = UserDefaults.standard.bool(forKey: "launchAtLogin")
-            do {
-                if enabled { try SMAppService.mainApp.register() }
-                else { try SMAppService.mainApp.unregister() }
-            } catch {
-                #if DEBUG
-                print("reapplySettingsAfterImport: login item update failed: \(error)")
-                #endif
-            }
+        let enabled = UserDefaults.standard.bool(forKey: "launchAtLogin")
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            #if DEBUG
+            print("reapplySettingsAfterImport: login item update failed: \(error)")
+            #endif
         }
 
         // Menu bar icon visibility + appearance.
@@ -1169,12 +1167,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Activate another app using the modern cooperative activation API.
     static func activateApp(_ app: NSRunningApplication) {
-        if #available(macOS 14.0, *) {
-            NSApp.yieldActivation(to: app)
-            app.activate()
-        } else {
-            app.activate(options: .activateIgnoringOtherApps)
-        }
+        NSApp.yieldActivation(to: app)
+        app.activate()
     }
 
     // MARK: - Capture
@@ -1591,33 +1585,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak self] in
             trace?.mark("background screenshot begin")
             var captures: [ScreenCapture]? = nil
-            if #available(macOS 14.0, *) {
-                // Install each display's overlay as soon as its own capture
-                // lands, cursor display first, instead of waiting for all of them.
-                captures = await ScreenCaptureManager.captureAllScreensImmediatelySCK(
-                    priorityScreen: mouseScreen,
-                    timing: { label in trace?.mark(label) },
-                    onCapture: { capture in
-                        guard let self = self, self.isCapturing,
-                              self.captureSessionID == sessionID else { return }
-                        guard let controller = controllers.first(where: { $0.screen === capture.screen })
-                        else { return }
-                        let isFirst = !progressive.shownAny
-                        progressive.shownAny = true
-                        progressive.installed.insert(ObjectIdentifier(controller))
-                        self.installAndShowOverlays(
-                            captures: [capture],
-                            controllers: [controller],
-                            mouseScreen: mouseScreen,
-                            applyFullScreen: didApplyFullScreen,
-                            applyFullScreenRecord: didApplyFullScreenRecord,
-                            autoStartRecord: didApplyFullScreenRecordAutoStart,
-                            markInteractive: isFirst)
-                        // Showing a later display makes it key; keep the keyboard
-                        // on the display the user is working on.
-                        if !isFirst { self.refocusOverlay(among: controllers, installed: progressive.installed) }
-                    })
-            }
+            // Install each display's overlay as soon as its own capture
+            // lands, cursor display first, instead of waiting for all of them.
+            captures = await ScreenCaptureManager.captureAllScreensImmediatelySCK(
+                priorityScreen: mouseScreen,
+                timing: { label in trace?.mark(label) },
+                onCapture: { capture in
+                    guard let self = self, self.isCapturing,
+                          self.captureSessionID == sessionID else { return }
+                    guard let controller = controllers.first(where: { $0.screen === capture.screen })
+                    else { return }
+                    let isFirst = !progressive.shownAny
+                    progressive.shownAny = true
+                    progressive.installed.insert(ObjectIdentifier(controller))
+                    self.installAndShowOverlays(
+                        captures: [capture],
+                        controllers: [controller],
+                        mouseScreen: mouseScreen,
+                        applyFullScreen: didApplyFullScreen,
+                        applyFullScreenRecord: didApplyFullScreenRecord,
+                        autoStartRecord: didApplyFullScreenRecordAutoStart,
+                        markInteractive: isFirst)
+                    // Showing a later display makes it key; keep the keyboard
+                    // on the display the user is working on.
+                    if !isFirst { self.refocusOverlay(among: controllers, installed: progressive.installed) }
+                })
             let remaining = controllers.filter { !progressive.installed.contains(ObjectIdentifier($0)) }
             if let captures, progressive.shownAny, remaining.isEmpty {
                 trace?.mark("background screenshot end count=\(captures.count) (progressive)")

@@ -188,9 +188,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         toolbar.displayMode = .iconAndLabel
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
-        if #available(macOS 11.0, *) {
-            window.toolbarStyle = .preference
-        }
+        window.toolbarStyle = .preference
         window.toolbar = toolbar
         toolbar.selectedItemIdentifier = NSToolbarItem.Identifier("general")
         // Re-apply content size after toolbar install, since NSToolbar can
@@ -315,11 +313,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.label = L(def.label)
         item.paletteLabel = L(def.label)
-        if #available(macOS 11.0, *) {
-            item.image = NSImage(systemSymbolName: def.symbolName, accessibilityDescription: def.label)
-        } else {
-            item.image = NSImage(named: def.legacyImageName)
-        }
+        item.image = NSImage(systemSymbolName: def.symbolName, accessibilityDescription: def.label)
         item.target = self
         item.action = #selector(toolbarTabSelected(_:))
         return item
@@ -1098,7 +1092,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
 
         // ── Translation ──────────────────────────────────────
-        if TranslationService.appleTranslationAvailable {
+        do {
             stack.addArrangedSubview(sectionHeader(L("Translation")))
             stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
@@ -2319,63 +2313,61 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     }
 
     @objc private func copyScreenInfo() {
-        if #available(macOS 14.0, *) {
-            Task { @MainActor in
-                var lines: [String] = []
-                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-                let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-                lines.append("FulinShot \(version) (\(build))")
-                lines.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        Task { @MainActor in
+            var lines: [String] = []
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+            lines.append("FulinShot \(version) (\(build))")
+            lines.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+            lines.append("")
+            lines.append("=== NSScreen Info ===")
+            for (i, screen) in NSScreen.screens.enumerated() {
+                let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 ?? 0
+                let cs = screen.colorSpace?.cgColorSpace
+                // CGDisplayCopyColorSpace reads the display ICC profile directly,
+                // bypassing NSScreen — helps diagnose DisplayLink/driver issues.
+                let cgCS = CGDisplayCopyColorSpace(id)
+                lines.append("Screen \(i): \(screen.localizedName) (ID: \(id))")
+                lines.append("  frame: \(screen.frame)")
+                lines.append("  backingScale: \(screen.backingScaleFactor)")
+                lines.append("  NSScreen.colorSpace: \(cs?.name as String? ?? "nil")")
+                lines.append("  CGDisplayCopyColorSpace: \(cgCS.name as String? ?? "nil")")
+                lines.append("  cs model: \(cs?.model.rawValue ?? -1)")
                 lines.append("")
-                lines.append("=== NSScreen Info ===")
-                for (i, screen) in NSScreen.screens.enumerated() {
-                    let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 ?? 0
-                    let cs = screen.colorSpace?.cgColorSpace
-                    // CGDisplayCopyColorSpace reads the display ICC profile directly,
-                    // bypassing NSScreen — helps diagnose DisplayLink/driver issues.
-                    let cgCS = CGDisplayCopyColorSpace(id)
-                    lines.append("Screen \(i): \(screen.localizedName) (ID: \(id))")
-                    lines.append("  frame: \(screen.frame)")
-                    lines.append("  backingScale: \(screen.backingScaleFactor)")
-                    lines.append("  NSScreen.colorSpace: \(cs?.name as String? ?? "nil")")
-                    lines.append("  CGDisplayCopyColorSpace: \(cgCS.name as String? ?? "nil")")
-                    lines.append("  cs model: \(cs?.model.rawValue ?? -1)")
-                    lines.append("")
-                }
-                do {
-                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                    lines.append("=== ScreenCaptureKit Capture Info ===")
-                    for display in content.displays {
-                        let filter = SCContentFilter(display: display, excludingWindows: [])
-                        let config = SCStreamConfiguration()
-                        config.width = display.width
-                        config.height = display.height
-                        config.captureResolution = .best
-                        config.colorSpaceName = CGColorSpace.sRGB as CFString
-                        if let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
-                            lines.append("Display \(display.displayID) (\(display.width)x\(display.height)):")
-                            lines.append("  CGImage size: \(img.width)x\(img.height)")
-                            lines.append("  bitsPerComponent: \(img.bitsPerComponent)")
-                            lines.append("  bitsPerPixel: \(img.bitsPerPixel)")
-                            lines.append("  bytesPerRow: \(img.bytesPerRow)")
-                            lines.append("  bitmapInfo: \(img.bitmapInfo.rawValue)")
-                            lines.append("  alphaInfo: \(img.alphaInfo.rawValue)")
-                            lines.append("  colorSpace: \(img.colorSpace?.name as String? ?? "nil")")
-                            lines.append("  cs model: \(img.colorSpace?.model.rawValue ?? -1)")
-                            lines.append("")
-                        }
+            }
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                lines.append("=== ScreenCaptureKit Capture Info ===")
+                for display in content.displays {
+                    let filter = SCContentFilter(display: display, excludingWindows: [])
+                    let config = SCStreamConfiguration()
+                    config.width = display.width
+                    config.height = display.height
+                    config.captureResolution = .best
+                    config.colorSpaceName = CGColorSpace.sRGB as CFString
+                    if let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+                        lines.append("Display \(display.displayID) (\(display.width)x\(display.height)):")
+                        lines.append("  CGImage size: \(img.width)x\(img.height)")
+                        lines.append("  bitsPerComponent: \(img.bitsPerComponent)")
+                        lines.append("  bitsPerPixel: \(img.bitsPerPixel)")
+                        lines.append("  bytesPerRow: \(img.bytesPerRow)")
+                        lines.append("  bitmapInfo: \(img.bitmapInfo.rawValue)")
+                        lines.append("  alphaInfo: \(img.alphaInfo.rawValue)")
+                        lines.append("  colorSpace: \(img.colorSpace?.name as String? ?? "nil")")
+                        lines.append("  cs model: \(img.colorSpace?.model.rawValue ?? -1)")
+                        lines.append("")
                     }
-                } catch {
-                    lines.append("Capture error: \(error.localizedDescription)")
                 }
-                let result = lines.joined(separator: "\n")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(result, forType: .string)
-                // Flash the button title to confirm
-                if let btn = self.window?.contentView?.viewWithTag(9999) as? NSButton {
-                    btn.title = L("Copied!")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { btn.title = L("Copy Screen Info") }
-                }
+            } catch {
+                lines.append("Capture error: \(error.localizedDescription)")
+            }
+            let result = lines.joined(separator: "\n")
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(result, forType: .string)
+            // Flash the button title to confirm
+            if let btn = self.window?.contentView?.viewWithTag(9999) as? NSButton {
+                btn.title = L("Copied!")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { btn.title = L("Copy Screen Info") }
             }
         }
     }
@@ -3506,15 +3498,13 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     @objc private func launchAtLoginChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
         UserDefaults.standard.set(enabled, forKey: "launchAtLogin")
-        if #available(macOS 13.0, *) {
-            do {
-                if enabled { try SMAppService.mainApp.register() }
-                else { try SMAppService.mainApp.unregister() }
-            } catch {
-                #if DEBUG
-                print("Failed to update login item: \(error)")
-                #endif
-            }
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            #if DEBUG
+            print("Failed to update login item: \(error)")
+            #endif
         }
     }
 
@@ -3818,33 +3808,13 @@ extension SettingsWindowController {
 /// A color well for the opaque preset swatches: the color panel hides its opacity slider
 /// while this well drives it, since the swatches are stored as 6-digit hex.
 private final class OpaqueColorWell: NSColorWell {
-    private var panelShowedAlpha: Bool?
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        if #available(macOS 14.0, *) { supportsAlpha = false }
+        supportsAlpha = false
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        if #available(macOS 14.0, *) { supportsAlpha = false }
-    }
-
-    override func activate(_ exclusive: Bool) {
-        super.activate(exclusive)
-        if #available(macOS 14.0, *) { return }
-        // Before macOS 14 the panel's alpha setting is global; restore it for the
-        // toolbar theme wells, which do keep alpha.
-        let panel = NSColorPanel.shared
-        if panelShowedAlpha == nil { panelShowedAlpha = panel.showsAlpha }
-        panel.showsAlpha = false
-    }
-
-    override func deactivate() {
-        super.deactivate()
-        if let showed = panelShowedAlpha {
-            NSColorPanel.shared.showsAlpha = showed
-            panelShowedAlpha = nil
-        }
+        supportsAlpha = false
     }
 }

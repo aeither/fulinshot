@@ -307,7 +307,7 @@ final class VideoInspectorView: NSView {
         let tiles: [VideoSwatchGrid.Tile] = styles.enumerated().map { index, style in
             .init(id: VideoGradientCatalog.id(forStyleIndex: index), draw: { rect in
                 let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-                if #available(macOS 15.0, *), let mesh = style.meshDef,
+                if let mesh = style.meshDef,
                    let image = BeautifyRenderer.renderMeshSwatch(mesh, size: rect.width) {
                     NSGraphicsContext.saveGraphicsState()
                     path.addClip()

@@ -96,7 +96,7 @@ class ScreenCaptureManager {
                 height: screen.frame.height)
             timing?("CGWindowListCreateImage begin screen=\(index)")
             guard
-                let image = CGWindowListCreateImage(
+                let image = LegacyWindowCapture.createImage(
                     cgRect, .optionAll, kCGNullWindowID, .bestResolution
                 )
             else {
@@ -132,22 +132,19 @@ class ScreenCaptureManager {
     /// Spotlight/Raycast panels — is in the window list and gets captured.
     /// Returns nil on any failure so the caller can fall back to the synchronous
     /// CGWindowListCreateImage path.
-    @available(macOS 14.0, *)
     static func captureAllScreensImmediatelySCK(
         priorityScreen: NSScreen? = nil,
         timing: (@Sendable (String) -> Void)? = nil,
         onCapture: ((ScreenCapture) -> Void)? = nil
     ) async -> [ScreenCapture]? {
         let showsCursor = UserDefaults.standard.bool(forKey: "captureCursor")
-        if #available(macOS 26.0, *) {
-            if let captures = await captureAllScreensImmediatelySCKRect(
-                showsCursor: showsCursor,
-                priorityScreen: priorityScreen,
-                timing: timing,
-                onCapture: onCapture
-            ) {
-                return captures
-            }
+        if let captures = await captureAllScreensImmediatelySCKRect(
+            showsCursor: showsCursor,
+            priorityScreen: priorityScreen,
+            timing: timing,
+            onCapture: onCapture
+        ) {
+            return captures
         }
 
         timing?("SCK immediate: shareable content begin")
@@ -219,7 +216,6 @@ class ScreenCaptureManager {
         return captures
     }
 
-    @available(macOS 26.0, *)
     private static func captureAllScreensImmediatelySCKRect(
         showsCursor: Bool,
         priorityScreen: NSScreen? = nil,
@@ -339,7 +335,6 @@ class ScreenCaptureManager {
         return drawn ? rgba[3] : nil
     }
 
-    @available(macOS 26.0, *)
     private static func captureScreenshotOutput(
         rect: CGRect,
         configuration: SCScreenshotConfiguration
@@ -473,53 +468,28 @@ class ScreenCaptureManager {
                     for (index, pair) in pairs.enumerated() {
                         let (display, screen) = pair
                         group.addTask {
-                            if #available(macOS 14.0, *) {
-                                // SCScreenshotManager: single-shot API, no stream overhead
-                                timing?("SCScreenshotManager capture begin display=\(index)")
-                                let filter = SCContentFilter(
-                                    display: display, excludingWindows: excludedSCWindows)
-                                let config = SCStreamConfiguration()
-                                let scale = Int(screen.backingScaleFactor)
-                                config.width = display.width * scale
-                                config.height = display.height * scale
-                                config.showsCursor = UserDefaults.standard.bool(
-                                    forKey: "captureCursor")
-                                config.captureResolution = .best
+                            // SCScreenshotManager: single-shot API, no stream overhead
+                            timing?("SCScreenshotManager capture begin display=\(index)")
+                            let filter = SCContentFilter(
+                                display: display, excludingWindows: excludedSCWindows)
+                            let config = SCStreamConfiguration()
+                            let scale = Int(screen.backingScaleFactor)
+                            config.width = display.width * scale
+                            config.height = display.height * scale
+                            config.showsCursor = UserDefaults.standard.bool(
+                                forKey: "captureCursor")
+                            config.captureResolution = .best
 
-                                guard
-                                    let image = try? await SCScreenshotManager.captureImage(
-                                        contentFilter: filter, configuration: config
-                                    )
-                                else {
-                                    timing?("SCScreenshotManager capture failed display=\(index)")
-                                    return nil
-                                }
-                                timing?("SCScreenshotManager capture end display=\(index) pixels=\(image.width)x\(image.height)")
-                                return ScreenCapture(screen: screen, image: image)
-                            } else {
-                                // macOS 12.3–13.x: use CGWindowListCreateImage which returns
-                                // a CGImage directly — no pixel buffer format ambiguity.
-                                // Convert the AppKit screen frame (bottom-left origin) to the
-                                // CGDisplay coordinate space (top-left origin) for the capture rect.
-                                let mainHeight =
-                                    NSScreen.screens.first?.frame.height ?? screen.frame.height
-                                let cgRect = CGRect(
-                                    x: screen.frame.origin.x,
-                                    y: mainHeight - screen.frame.origin.y - screen.frame.height,
-                                    width: screen.frame.width,
-                                    height: screen.frame.height)
-                                timing?("fallback CGWindowListCreateImage begin display=\(index)")
-                                guard
-                                    let image = CGWindowListCreateImage(
-                                        cgRect, .optionAll, kCGNullWindowID, .bestResolution
-                                    )
-                                else {
-                                    timing?("fallback CGWindowListCreateImage failed display=\(index)")
-                                    return nil
-                                }
-                                timing?("fallback CGWindowListCreateImage end display=\(index) pixels=\(image.width)x\(image.height)")
-                                return ScreenCapture(screen: screen, image: image)
+                            guard
+                                let image = try? await SCScreenshotManager.captureImage(
+                                    contentFilter: filter, configuration: config
+                                )
+                            else {
+                                timing?("SCScreenshotManager capture failed display=\(index)")
+                                return nil
                             }
+                            timing?("SCScreenshotManager capture end display=\(index) pixels=\(image.width)x\(image.height)")
+                            return ScreenCapture(screen: screen, image: image)
                         }
                     }
                     var results: [ScreenCapture] = []
@@ -550,50 +520,32 @@ class ScreenCaptureManager {
     /// On macOS 12–13, uses `CGWindowListCreateImage` targeting the specific window.
     static func captureWindow(windowID: CGWindowID, screen: NSScreen) async -> CGImage? {
         func captureViaWindowList() -> CGImage? {
-            CGWindowListCreateImage(.null, .optionIncludingWindow, windowID, .bestResolution)
+            LegacyWindowCapture.createImage(.null, .optionIncludingWindow, windowID, .bestResolution)
         }
 
-        if #available(macOS 14.0, *) {
-            guard
-                let content = try? await SCShareableContent.excludingDesktopWindows(
-                    false, onScreenWindowsOnly: true)
-            else { return captureViaWindowList() }
-            guard
-                let scWindow = content.windows.first(where: { CGWindowID($0.windowID) == windowID })
-            else { return captureViaWindowList() }
+        guard
+            let content = try? await SCShareableContent.excludingDesktopWindows(
+                false, onScreenWindowsOnly: true)
+        else { return captureViaWindowList() }
+        guard
+            let scWindow = content.windows.first(where: { CGWindowID($0.windowID) == windowID })
+        else { return captureViaWindowList() }
 
-            let filter: SCContentFilter
-            if #available(macOS 14.2, *) {
-                filter = SCContentFilter(desktopIndependentWindow: scWindow)
-            } else {
-                guard
-                    let display = content.displays.first(where: {
-                        let screenID =
-                            screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
-                            as? CGDirectDisplayID
-                        return screenID != nil && $0.displayID == screenID!
-                    }) ?? content.displays.first
-                else { return captureViaWindowList() }
-                let otherWindows = content.windows.filter { CGWindowID($0.windowID) != windowID }
-                filter = SCContentFilter(display: display, excludingWindows: otherWindows)
-            }
+        let filter: SCContentFilter
+        filter = SCContentFilter(desktopIndependentWindow: scWindow)
 
-            let config = SCStreamConfiguration()
-            let scale = Int(screen.backingScaleFactor)
-            config.width = Int(scWindow.frame.width) * scale
-            config.height = Int(scWindow.frame.height) * scale
-            config.showsCursor = false
-            config.captureResolution = .best
+        let config = SCStreamConfiguration()
+        let scale = Int(screen.backingScaleFactor)
+        config.width = Int(scWindow.frame.width) * scale
+        config.height = Int(scWindow.frame.height) * scale
+        config.showsCursor = false
+        config.captureResolution = .best
 
-            guard
-                let image = try? await SCScreenshotManager.captureImage(
-                    contentFilter: filter, configuration: config
-                )
-            else { return captureViaWindowList() }
-            return image
-        } else {
-            // macOS 12.3–13.x: CGWindowListCreateImage targeting the specific window
-            return captureViaWindowList()
-        }
+        guard
+            let image = try? await SCScreenshotManager.captureImage(
+                contentFilter: filter, configuration: config
+            )
+        else { return captureViaWindowList() }
+        return image
     }
 }

@@ -267,7 +267,6 @@ final class RecordingOverlayDelegate: OverlayViewDelegate {
     func overlayViewDidRequestFileSave() {}
     func overlayViewDidRequestUpload() {}
     func overlayViewDidRequestShare(anchorView: NSView?) {}
-    @available(macOS 14.0, *)
     func overlayViewDidRequestRemoveBackground() {}
     func overlayViewDidRequestStartRecording(rect: NSRect) {}
     func overlayViewDidRequestStopRecording() {}

@@ -921,7 +921,6 @@ extension OverlayWindowController: OverlayViewDelegate {
             editState: editState.hasEditableState ? editState : nil)
     }
 
-    @available(macOS 14.0, *)
     func overlayViewDidRequestRemoveBackground() {
         let appName = resolvedAppName()
         guard var image = captureRegion() else { return }

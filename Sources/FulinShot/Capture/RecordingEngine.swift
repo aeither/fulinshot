@@ -141,10 +141,6 @@ final class RecordingEngine: NSObject {
         recordingClock = RecordingClock()
         setupTask = Task { [weak self] in
             guard let self = self, self.lifecycle.isPreparing(sessionID) else { return }
-            if #unavailable(macOS 13.0), configuration.systemAudio {
-                self.stopRecording(error: RecordingError.systemAudioUnavailable)
-                return
-            }
             // Resolve mic permission before starting capture so the prompt
             // doesn't block the UI while frames are already being recorded.
             if configuration.microphone {
@@ -273,15 +269,11 @@ final class RecordingEngine: NSObject {
             // but AVAssetWriter tags the file as bt709 below — a mismatch that
             // makes AVPlayer render back the video with washed-out colors on
             // P3 displays.
-            if #available(macOS 14.0, *) {
-                config.colorSpaceName = CGColorSpace.sRGB
-            }
+            config.colorSpaceName = CGColorSpace.sRGB
 
             // System audio capture (off by default, macOS 13+)
-            if #available(macOS 13.0, *) {
-                config.capturesAudio = configuration.systemAudio
-                config.excludesCurrentProcessAudio = true  // don't capture macshot's own sounds
-            }
+            config.capturesAudio = configuration.systemAudio
+            config.excludesCurrentProcessAudio = true  // don't capture macshot's own sounds
 
             let pixelW = config.width
             let pixelH = config.height
@@ -372,10 +364,8 @@ final class RecordingEngine: NSObject {
             // interval, with no way to stop it short of killing replayd.
             self.stream = stream
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: recordingQueue)
-            if #available(macOS 13.0, *) {
-                if configuration.systemAudio {
-                    try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: recordingQueue)
-                }
+            if configuration.systemAudio {
+                try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: recordingQueue)
             }
             // Bring up the microphone before screen capture so its startup
             // latency cannot cut the beginning off the recorded audio. Pre-roll
@@ -514,13 +504,12 @@ final class RecordingEngine: NSObject {
     }
 
     enum RecordingError: LocalizedError {
-        case noDisplay, stoppedBeforeStart, microphoneUnavailable, systemAudioUnavailable, systemSleep
+        case noDisplay, stoppedBeforeStart, microphoneUnavailable, systemSleep
         var errorDescription: String? {
             switch self {
             case .noDisplay: return "Could not find the screen to record."
             case .stoppedBeforeStart: return "Recording stopped before it started. Nothing was captured."
             case .microphoneUnavailable: return "The selected microphone could not be started. Check its connection and Microphone permission."
-            case .systemAudioUnavailable: return "System audio recording requires macOS 13 or later."
             case .systemSleep: return "Recording stopped because the Mac is going to sleep."
             }
         }
@@ -542,7 +531,7 @@ private class RecordingStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate 
                   let pixelBuffer = sampleBuffer.imageBuffer else { return }
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             onFrame?(pixelBuffer, pts)
-        } else if #available(macOS 13.0, *), type == .audio {
+        } else if type == .audio {
             onAudioSample?(sampleBuffer)
         }
     }

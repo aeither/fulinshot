@@ -71,7 +71,6 @@ final class VisionOCRTests: XCTestCase {
     }
 
     func testTextRecognitionPreservesCyrillic() throws {
-        guard #available(macOS 15.0, *) else { throw XCTSkip("Modern Vision language support") }
         let done = expectation(description: "Cyrillic OCR")
         _ = VisionOCR.startTextRecognition(cgImage: image("Привет мир"), recognitionLevel: .accurate) { result in
             switch result {
@@ -113,7 +112,6 @@ final class VisionOCRTests: XCTestCase {
     // #462: a line mixing Chinese and English came back as "42 Privacy & Security"
     // or "#*#I Screen Recording EA" while only English was listed.
     func testMixedChineseAndEnglishLineKeepsTheChinese() throws {
-        guard #available(macOS 13.0, *) else { throw XCTSkip("Language list needs macOS 13") }
         let done = expectation(description: "Chinese OCR")
         _ = VisionOCR.startTextRecognition(cgImage: image("隐私与安全性 Privacy & Security"),
                                            recognitionLevel: .accurate,

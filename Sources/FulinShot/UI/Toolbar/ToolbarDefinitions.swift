@@ -146,14 +146,11 @@ enum ToolbarCustomAction: Int {
             }
             return button
         case .removeBackground:
-            if #available(macOS 14.0, *) {
-                return ToolbarButton(
-                    action: .removeBackground,
-                    sfSymbol: "person.crop.circle.dashed",
-                    tooltip: L("Remove Background")
-                )
-            }
-            return nil
+            return ToolbarButton(
+                action: .removeBackground,
+                sfSymbol: "person.crop.circle.dashed",
+                tooltip: L("Remove Background")
+            )
         case .autoRedact, .reserved1007:
             return nil
         case .translate:
@@ -429,10 +426,7 @@ class ToolbarLayout {
             (.arrow, "arrow.up.right", L("Arrow")),
             (.rectangle, "rectangle", L("Rectangle")),
             (.ellipse, "oval", L("Ellipse")),
-            (.marker, {
-                if #available(macOS 14.0, *) { return "highlighter" }
-                return "paintbrush.pointed.fill"
-            }(), L("Marker")),
+            (.marker, "highlighter", L("Marker")),
             (.text, "_custom.text", L("Text")),
             (.number, "1.circle.fill", L("Number")),
             (.pixelate, "_custom.checkerboard", L("Censor (Pixelate / Blur / Solid)")),
@@ -534,12 +528,7 @@ class ToolbarLayout {
             buttons.append(micBtn)
 
             let webcamOn = UserDefaults.standard.bool(forKey: "recordWebcam")
-            let webcamSymbol: String = {
-                if #available(macOS 14.0, *) {
-                    return webcamOn ? "web.camera.fill" : "web.camera"
-                }
-                return webcamOn ? "camera.fill" : "camera"
-            }()
+            let webcamSymbol = webcamOn ? "web.camera.fill" : "web.camera"
             var webcamBtn = ToolbarButton(
                 action: .webcam, sfSymbol: webcamSymbol, tooltip: L("Webcam Overlay"))
             webcamBtn.isSelected = webcamOn

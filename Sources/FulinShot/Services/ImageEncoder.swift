@@ -88,7 +88,6 @@ enum ImageEncoder {
             // Native ImageIO AVIF encode support is OS-provided. Keep the UI and
             // saved default gated so older supported macOS versions never expose
             // a format that cannot be written.
-            guard #available(macOS 13.0, *) else { return false }
             let identifiers = CGImageDestinationCopyTypeIdentifiers() as NSArray
             return identifiers.contains("public.avif")
         }
