@@ -1,7 +1,7 @@
 # FulinShot
 
-Personal macOS capture tool (GPL-3.0). Detached from its upstream origins; keep LICENSE intact.
-(no git history, no upstream sync). Native macOS screenshot / annotation / recording menu-bar app. Swift + AppKit.
+Personal macOS capture tool (GPL-3.0). Detached from its upstream (macshot), no upstream sync;
+keep LICENSE intact. Native macOS screenshot / annotation / recording menu-bar app. Swift + AppKit.
 
 ## Build & run (no Xcode required)
 
@@ -86,13 +86,13 @@ Sources/FulinShot/
 │
 ├── Services/
 │   ├── ImageEncoder.swift              # PNG/JPEG/HEIC/WebP encoding, clipboard copy, resolution scaling
-│   ├── MacshotProjectFile.swift        # .macshot editable project: snapshot, atomic write, lenient read
+│   ├── MacshotProjectFile.swift        # .fulinshot editable project: snapshot, atomic write, lenient read
 │   ├── BeautifyRenderer.swift          # Gradient backgrounds for the video editor (linear + mesh gradients); screenshots are never beautified
 │   ├── AutoRedactor.swift              # PII regex detection + Vision OCR → redaction annotations
 │   ├── TranslationOverlay.swift        # OCR → translate → overlay annotations
-│   ├── TranslationService.swift        # Google Translate API wrapper
+│   ├── TranslationService.swift        # Apple on-device translation, Google fallback
 │   ├── VisionOCR+Routing.swift         # App-only OCR entry points: performTextRecognition → OCRServiceClient
-│   ├── OCRServiceClient.swift          # Sends OCR to macshotOCR.xpc; timeouts, fast fallback, service replacement
+│   ├── OCRServiceClient.swift          # Sends OCR to fulinshotOCR.xpc; timeouts, fast fallback, service replacement
 │   ├── HotkeyManager.swift            # Global keyboard shortcut (Carbon RegisterEventHotKey)
 │   ├── KeyboardShortcutMatcher.swift   # Layout-aware character matching for shortcuts
 │   ├── ToolShortcutManager.swift       # Single-key overlay tool shortcuts
@@ -101,7 +101,7 @@ Sources/FulinShot/
 │   ├── SettingsPortability.swift       # Settings export/import + the secret filter
 │   ├── PresetColorPalette.swift        # User-editable preset swatch list for the color picker
 │   ├── LanguageManager.swift           # Locale resolution + L("…") lookup
-│   ├── RelaunchHandoff.swift           # Lets a "Restart macshot" replacement pass the single-instance check
+│   ├── RelaunchHandoff.swift           # Lets a "Restart FulinShot" replacement pass the single-instance check
 │   ├── ScreenshotHistory.swift         # Local history in ~/Library/Application Support/
 │   └── SaveDirectoryAccess.swift       # Security-scoped bookmark for save directory
 │
@@ -110,7 +110,6 @@ Sources/FulinShot/
 │   ├── Overlay/
 │   │   ├── OverlayView.swift           # Base canvas: selection, drawing, annotation rendering, input routing
 │   │   ├── OverlayView+Popovers.swift  # Popover factories + auto-redact/translate action helpers
-│   │   ├── OverlayView+Recording.swift # Recording HUD, mouse highlight monitor
 │   │   ├── OverlayView+WindowSnapping.swift    # Window detection + snap highlight drawing
 │   │   ├── OverlayWindowController.swift       # One per screen: fullscreen borderless overlay window
 │   │   └── ColorWheelRenderer.swift    # Radial color wheel for right-click quick color pick
@@ -140,7 +139,6 @@ Sources/FulinShot/
 │   │   ├── FilledRectangleToolHandler.swift  # Opaque filled rectangle (redact)
 │   │   ├── EllipseToolHandler.swift    # Ellipse with fill style
 │   │   ├── PixelateToolHandler.swift   # Pixelate region
-│   │   ├── BlurToolHandler.swift       # Gaussian blur region
 │   │   ├── LoupeToolHandler.swift      # Click-to-place 2x magnifier
 │   │   ├── MeasureToolHandler.swift    # Pixel ruler with 45° snap
 │   │   ├── NumberToolHandler.swift     # Auto-incrementing numbered circle
@@ -149,7 +147,7 @@ Sources/FulinShot/
 │   │   └── TextEditingController.swift # Text tool: NSTextView lifecycle, formatting, commit, cancel
 │   │
 │   ├── Popover/
-│   │   ├── PopoverHelper.swift         # Static helper for showing/dismissing NSPopovers
+│   │   ├── PopoverHelper.swift         # Reused borderless panel for popovers
 │   │   ├── ColorPickerView.swift       # Custom color picker: swatches, HSB gradient, opacity, custom slots, hex entry
 │   │   ├── ListPickerView.swift        # Reusable list picker with checkmark selection
 │   │   ├── EmojiPickerView.swift       # Emoji grid with category tabs
@@ -160,8 +158,6 @@ Sources/FulinShot/
 │       ├── FloatingThumbnailController.swift  # Auto-dismiss thumbnail after capture
 │       ├── OCRResultController.swift          # Text recognition results window with translation
 │       ├── HistoryOverlayController.swift     # Recent captures visual overlay panel
-│       ├── RecordingControlView.swift         # Click-through recording control overlay
-│       ├── RecordingToastView.swift           # Toast notification after recording completes
 │       ├── CountdownView.swift                # Delay capture countdown display
 │       └── PermissionOnboardingController.swift  # First-run permission guide
 │
@@ -174,7 +170,6 @@ Sources/OCRService/main.swift           # fulinshotOCR.xpc: NSXPCListener; seria
 ### Component Overview
 
 #### AppDelegate — Entry Point & Orchestrator
-- NSStatusItem in menu bar with "Capture Screen", "Recent Captures", "Preferences...", "Quit"
 - Registers global hotkey via HotkeyManager
 - On trigger: ScreenCaptureManager captures all screens → creates one OverlayWindowController per screen
 - Implements `OverlayWindowControllerDelegate` — handles confirm, cancel, pin, OCR, recording, delay
@@ -187,11 +182,11 @@ The core canvas view. Handles selection state machine, annotation rendering, inp
 
 **Zoom system:** 0.1x–8x (min 1.0x in overlay, 0.1x in editor), scroll/pinch to zoom, pan while zoomed, clickable zoom label
 
-**Toolbars:** Real NSView-based toolbar strips (`ToolbarStripView` + `ToolbarButtonView`) positioned by OverlayView. Tool-specific options in `ToolOptionsRowView` with real NSSlider/NSSegmentedControl/NSButton controls. Popovers use `NSPopover` via `PopoverHelper`.
+**Toolbars:** Real NSView-based toolbar strips (`ToolbarStripView` + `ToolbarButtonView`) positioned by OverlayView. Tool-specific options in `ToolOptionsRowView` with real NSSlider/NSSegmentedControl/NSButton controls. Popovers go through `PopoverHelper`.
 
 **Editor mode (EditorView subclass):** `EditorView` is a subclass of `OverlayView` that overrides behavior via clean override points. Uses NSScrollView for zoom/pan/centering. The old `isDetached` flag is removed — use `isEditorMode` computed property instead.
 
-**CRITICAL — Overlay vs Editor coordinate rules:**
+**Overlay vs Editor coordinate rules:**
 - **Never use `bounds` for image-to-pixel mapping.** Always use `captureDrawRect` (returns `bounds` in overlay, `selectionRect` in editor).
 - **Never use raw view-space points for annotation positions.** Always convert via `viewToCanvas()` first.
 - **Never call `viewToCanvas()` on a point that's already in canvas space.** `startAnnotation(at:)` receives canvas-space points — don't double-convert inside it.
@@ -222,19 +217,19 @@ Tools not extracted (handled directly in OverlayView): `select` (annotation inte
 #### Annotation — Data Model + Drawing
 Class (not struct) with `clone()` for safe copying. Lives in `Model/Annotation.swift`.
 
-**Tools (AnnotationTool enum, 18 cases):**
+**Tools (AnnotationTool enum, 19 cases):**
 ```
 pencil, line, arrow, rectangle, filledRectangle, ellipse, marker,
 text, number, stamp, pixelate, blur, measure, loupe, select,
-translateOverlay, crop, colorSampler
+translateOverlay, crop, colorSampler, highlight
 ```
 
 **Each annotation draws itself** via `draw(in:)`. Has `hitTest(point:threshold:)`, `move(dx:dy:)`, `isMovable`, `boundingRect`, `drawSelectionHighlight()`.
 
-#### Editable projects (`.macshot`)
+#### Editable projects (`.fulinshot`)
 - `MacshotProjectFile` writes a binary plist (`MacshotProjectArchive`): raw PNG + point size, annotations JSON (same serializer as history), edit state JSON, flattened PNG. Field names are the file format: add optional fields, never rename them. Every field decodes leniently.
 - Save Project (⇧⌘S) / Save Project As (⌥⇧⌘S) are File-menu actions answered by the editor window's delegate; the top-bar button does the same. Snapshot the editor (`captureProjectSave`) before showing a panel; writes go through `MediaExportCoordinator` + `AtomicMediaSave`.
-- Opening (Finder, Open..., `macshot://open?file=`) decodes off the main thread. If any annotation or the edit state can't be restored, the flattened copy opens unlinked so a save can't overwrite the project with a flat image. One window per project (`focusEditor(forProjectURL:)`).
+- Opening (Finder, Open..., `fulinshot://open?file=`) decodes off the main thread. If any annotation or the edit state can't be restored, the flattened copy opens unlinked so a save can't overwrite the project with a flat image. One window per project (`focusEditor(forProjectURL:)`).
 - A linked editor shows the file name, proxy icon and dirty dot; Save & Close writes the project instead of history.
 
 #### Measure scale
@@ -269,14 +264,12 @@ The video editor is built around `VideoEditorDocument` (one `VideoProject`: time
 - **Webcam.** When the camera records separately, `VideoCompositionBuilder` adds its track in lockstep with every cut/speed/freeze piece.
 - **Webcam full-frame cut.** Clicking the live bubble (press moves < 4 pt) toggles it to fill the recorded area; the 0.25 s animation steps through `onFrameChanged`, and each `CameraPlacementTrack.Sample` carries `fill` (0 bubble, 1 full frame) that `VideoSceneRenderer.webcamRect` grows toward the content rect. Pixel-captured webcams get it from the window itself.
 - **Mic leveling.** `MicrophoneCapture` runs mic buffers (only) through `MicrophoneVoiceEnhancer` (80 Hz high-pass, AGC toward about -19 dBFS speech RMS with up to +30 dB, expander in pauses, -1.5 dBFS limiter) before the writer; falls back to the raw buffer if the format is not mono float PCM.
-- **Visual checks (screenshot editor).** `scripts/probe-annotation-workflows.sh` builds the real editor into an isolated sandboxed app, drives the Select tool, editing past the canvas edge, measure scale and `.macshot` save/reopen with synthesized events, prints PASS/FAIL, and renders its own windows to PNGs in its container.
-- **Visual checks.** `scripts/probe-video-editor.sh` builds the real editor into an isolated app; with `-D VIDEO_EDITOR_PROBE` it accepts scripted commands (`PROBE_COMMANDS` file) and renders in-process snapshots, including the preview frame. `scripts/make-studio-fixture.swift` generates a synthetic recording with pointer data.
 
 ### Undo/Redo
 
 `UndoEntry` enum: `.added(Annotation)`, `.deleted(Annotation, Int)`, `.propertyChange(...)`, `.imageTransform(...)`, `.measureCalibration(...)`, `.annotationsChange(...)` (several annotations moved together, e.g. a multi-selection drag or nudge: one step). An image transform that moves annotations (crop, flip, canvas growth) must store `annotationSnapshots` taken before it moves them; undo/redo restore them with the image. Stacks: `undoStack` / `redoStack`. Batch undo via `groupID` (e.g. auto-redact creates multiple annotations with same groupID, all undone together).
 
-**CRITICAL — transient `NSTextView` undo ownership:** `UndoManager` keeps undo-operation targets unowned. A disposable editable `NSTextView` that obtains the window's shared undo manager through the responder chain can therefore leave `_undoRedoTextOperation:` entries pointing at a deallocated view; the next Cmd+Z may crash in `_NSUndoStack popAndInvoke`. Every editable app-created text view with `allowsUndo = true` must use `ScopedUndoTextView` (or subclass it), never a plain `NSTextView`. Call `discardUndoHistory()` before removing and releasing an editing session. Read-only text views that cannot register editing actions are exempt. Do not move transient text editing back onto a window-level undo manager.
+**Transient `NSTextView` undo ownership:** `UndoManager` keeps undo-operation targets unowned. A disposable editable `NSTextView` that obtains the window's shared undo manager through the responder chain can therefore leave `_undoRedoTextOperation:` entries pointing at a deallocated view; the next Cmd+Z may crash in `_NSUndoStack popAndInvoke`. Every editable app-created text view with `allowsUndo = true` must use `ScopedUndoTextView` (or subclass it), never a plain `NSTextView`. Call `discardUndoHistory()` before removing and releasing an editing session. Read-only text views that cannot register editing actions are exempt. Do not move transient text editing back onto a window-level undo manager.
 
 ### Coordinate Systems
 - **Overlay:** View coordinates = screen frame, bottom-left origin (AppKit)
@@ -303,49 +296,15 @@ The video editor is built around `VideoEditorDocument` (one `VideoProject`: time
 ### Threading Model
 - **Capture:** Displays are captured one at a time, the one under the pointer first (on macOS 26 `replayd` serializes concurrent screenshot requests and charges far more per queued request). Each display's overlay is shown as soon as its capture lands; keyboard focus stays on the display with a selection, else the one under the pointer, and a partial failure falls back only for the displays not yet shown.
 - **Recording:** SCStream output on background thread, main actor for state updates
-- **OCR:** Accurate recognition runs in the `macshotOCR` XPC service, one request at a time; the fast fallback runs in-process on a serial GCD queue. Results to main
+- **OCR:** Accurate recognition runs in the `fulinshotOCR` XPC service, one request at a time; the fast fallback runs in-process on a serial GCD queue. Results to main
 - **GIF:** Frame encoding on background thread
 - **UI:** All drawing, state changes, and user interaction on main thread
 
-## Features
-
-### Core
-- Multi-screen capture (one overlay per screen, pointer display first, each shown as it lands)
-- Rubber-band selection with 8-point resize handles
-- Full-screen capture (single click without drag)
-- Remember last selection rectangle
-
-### Annotation Tools (19)
-Pencil, Line, Arrow, Rectangle, Filled Rectangle, Ellipse, Marker/Highlighter, Text (rich formatting), Number (auto-incrementing), Stamp/Emoji, Pixelate, Blur, Measure (pixel ruler, optional real-world scale), Loupe (2x magnifier), Highlight (spotlight), Select & Move (first toolbar button, V: marquee on empty space, never draws; arrow keys nudge the selection 1 pt / Shift 10 pt, one undo step per run), Translate Overlay, Crop (editor only), Color Sampler
-
-- **Line styles:** Solid, dashed, dotted
-- **Arrow styles:** Single, thick, double, open, tail
-- **Annotation rotation:** Rotate shapes via handle, Shift to snap to 90°
-- **Bend control points:** Draggable cubic bezier curve on lines and arrows
-- **Stamp tool:** Place emoji or custom images, load from file
-
-### Output Actions
-Copy to clipboard, Save to file (PNG/JPEG/HEIC/WebP), Pin (floating always-on-top), OCR with translation (30+ languages), Remove background (VNGenerateForegroundInstanceMaskRequest), Open in editor, Beautify (30 gradient styles including 7 mesh gradients on macOS 15+), Flip horizontal/vertical
-
-### Advanced
-- **Editor Window:** Standalone resizable window for post-capture editing, full annotation tools, zoom 0.1x–8x via NSScrollView
-- **Video Editor:** Standalone video editor window for trimming and exporting recorded videos
-- **Screen Recording:** MP4/GIF, annotation mode during recording, configurable FPS (up to 120fps), mouse click highlighting, system audio capture
-- **Auto-Redact:** Right-click filled rect → regex patterns (emails, phones, SSN, credit cards, IPs, AWS keys, bearer tokens)
-- **Barcode/QR Detection:** Live Vision detection with decoded payload, open/copy actions
-- **Floating Thumbnail:** Stackable, draggable, auto-dismiss, quick actions
-- **Screenshot History:** Local storage with thumbnails, "Recent Captures" menu, visual history overlay panel
-- **Delay Capture:** Configurable countdown (3s, 5s, 10s)
-- **Color Opacity:** Adjustable per annotation via custom color picker
-- **Smooth Pencil Strokes:** Toggle in settings
-- **Zoom:** 0.1x–8x, scroll/pinch, pan, clickable label to edit percentage
-- **Permission Onboarding:** First-run guide for granting Screen Recording permission
-
 ## Coding Conventions
 
-- Pure AppKit, no SwiftUI except `BeautifyRenderer` which uses SwiftUI `MeshGradient` + `ImageRenderer` for mesh gradient rendering (macOS 15+ only, guarded with `@available`)
-- **Use proper AppKit components:** NSPopover for popovers, NSView subclasses for toolbar buttons and strips, NSSlider/NSSegmentedControl/NSButton for controls, NSScrollView for editor zoom/pan, NSTextView for text editing. Avoid reimplementing standard UI components with manual `draw()` + coordinate hit-testing.
-- **Strict concurrency:** CI builds with Xcode 16+ and `-Owholemodule` which enforces strict Swift concurrency. Any code using `@MainActor`-isolated SwiftUI APIs (e.g. `ImageRenderer`) must itself be `@MainActor`. Always mark classes/functions that touch SwiftUI rendering with `@MainActor`. Calling `@MainActor`-isolated methods (e.g. on AppDelegate) from non-`@MainActor` classes requires `MainActor.assumeIsolated { }`. **Local Debug builds do NOT catch these errors.** Before tagging a release, always verify with a Release build: `xcodebuild -scheme macshot -configuration Release build 2>&1 | grep "error:"`
+- AppKit only. SwiftUI is limited to `BeautifyRenderer` (mesh gradients for the video editor) and `TranslationService`.
+- **Use proper AppKit components:** `PopoverHelper` for popovers, NSView subclasses for toolbar buttons and strips, NSSlider/NSSegmentedControl/NSButton for controls, NSScrollView for editor zoom/pan, NSTextView for text editing. Avoid reimplementing standard UI components with manual `draw()` + coordinate hit-testing.
+- **Concurrency:** the app target is MainActor-isolated by default. Debug builds can miss concurrency errors, so check with `scripts/build.sh` (release) before handing off.
 - **Tool handler pattern:** New annotation tools should implement `AnnotationToolHandler` protocol in `UI/Tools/`, not add switch cases to OverlayView. The handler's `start`/`update`/`finish` methods use `AnnotationCanvas` to access shared state.
 - Apple frameworks: ScreenCaptureKit, Vision, CoreImage, AVFoundation + Swift-WebP for WebP encoding
 - SF Symbols for toolbar icons
@@ -353,11 +312,11 @@ Copy to clipboard, Save to file (PNG/JPEG/HEIC/WebP), Pin (floating always-on-to
 - `[weak self]` in all closures to avoid retain cycles
 - Tear down overlay windows and images promptly after capture
 - UserDefaults for all preferences (no Core Data, no plist files)
-- Annotation is a class (reference type) for mutation during drag/resize — use `clone()` for safe copies. **When adding new properties to Annotation, update four places:** the property declaration, `clone()`, `CodableAnnotation` in `AnnotationCodable.swift` (the struct field, `toCodable`, `fromCodable`, and a line in its `init(from:)`), and the census in `macshotTests/AnnotationPersistenceTests.swift`. The compiler won't catch a missing field — annotations silently lose data on clone or history reload — but the census test will: it reflects over every stored property and fails naming the new one.
+- Annotation is a class (reference type) for mutation during drag/resize — use `clone()` for safe copies. **When adding new properties to Annotation, update four places:** the property declaration, `clone()`, `CodableAnnotation` in `AnnotationCodable.swift` (the struct field, `toCodable`, `fromCodable`, and a line in its `init(from:)`), and the census in `Tests/FulinShotTests/AnnotationPersistenceTests.swift`. The compiler won't catch a missing field — annotations silently lose data on clone or history reload — but the census test will: it reflects over every stored property and fails naming the new one.
 - **Persisted models must decode leniently.** Swift's synthesized `init(from:)` requires a key for every non-optional property *even when it has a default value*, so adding a field silently breaks every file written by an older build. Any `Codable` type that is written to disk or UserDefaults needs a hand-written `init(from:)` using `decode(_:or:)` / `decodeOptional(_:)` from `Model/LenientDecoding.swift`, and arrays of them should decode through `LenientArrayDecoder` so one corrupt entry doesn't discard the file. This applies to `CodableAnnotation`, `CaptureEditState`, `ScreenshotHistory.IndexEntry`, and anything new that joins them.
 - **History cleanup is conservative.** Missing or salvaged indexes do not establish orphanhood. `HistoryFileCleanup` only reclaims old unreferenced thumbnails/previews using a captured cutoff; captures, raw images, annotations and edit state remain for recovery. Explicit retention/deletion owns those files. Index identifiers must remain UUIDs, extensions must be recognized image types, and duplicate rows must be removed before enforcing retention.
 - **History writes are transactions.** `HistoryImageSnapshot` owns composited/raw pixels and serialized annotations before enqueueing. `HistoryStorage` serializes saves, deletion and retention; a new immutable revision becomes current only after atomic index publication. Do not publish unwritten rows or delete the previous revision before success. Resolve preview URLs on the main actor, decode bounded pixels in ImageIO on the worker, and discard obsolete preview completions. Quit drains pending history writes.
-- **Reopen editable history as a unit.** Use `loadEditableCapture`; if an existing sidecar or annotation cannot be restored, use the flattened capture rather than exposing raw pixels with an omitted annotation/effect. `AnnotationSerializer` still supports lenient salvage for callers that explicitly want it. `SavedCaptureValidation` validates embedded PNG dimensions before decoding, bounds saved numeric settings, and rejects impossible canvas geometry. Keep the full capture available when editable data exceeds these limits. See `docs/history-recovery.md` for the revision layout and downgrade limitations.
+- **Reopen editable history as a unit.** Use `loadEditableCapture`; if an existing sidecar or annotation cannot be restored, use the flattened capture rather than exposing raw pixels with an omitted annotation/effect. `AnnotationSerializer` still supports lenient salvage for callers that explicitly want it. `SavedCaptureValidation` validates embedded PNG dimensions before decoding, bounds saved numeric settings, and rejects impossible canvas geometry. Keep the full capture available when editable data exceeds these limits.
 - **History queues retain a bounded amount of snapshot data.** Admission counts pixel buffers and serialized sidecars, with defaults of 512 MiB and 32 pending saves. A single oversized capture may save alone. Report saturation through the normal failed-save completion and visible error; never silently drop a queued capture or replace a committed revision. Release reservations on both success and failure before invoking the caller's completion.
 - **Screenshot clipboard is image data only.** Never put a file URL on the pasteboard for a screenshot: it points into the sandbox, and Teams, Photopea and RDP clients prefer it over the image data but can't read it (#309, #393). PNG and TIFF are always present; the opt-in configured format (#373) is added first, never instead.
 - **Clipboard HTML is formatting-only.** Generate import markup through `ClipboardHTML` after local parsing with external entities disabled. Copy only supported tags and validated style values; never pass source markup, resource attributes, declarations or arbitrary CSS to AppKit's HTML importer. Apply rich-input byte limits before parsing and text limits before layout, preserving composed characters when truncating.
@@ -371,17 +330,17 @@ Copy to clipboard, Save to file (PNG/JPEG/HEIC/WebP), Pin (floating always-on-to
 - **Offline bitrate targets differ from capture.** Medium/Low MP4 exports use `VideoExportEncodingPlan`, with source metadata loaded during preparation. Do not apply live-recording bitrate minimums or estimate size by multiplying input bytes by a quality percentage. For comparable H.264 sources with near-uniform cadence, estimates use the same target settings and edited duration as export, including audio. Omit estimates for sparse or unknown cadence, different codecs, High and GIF; fallback encoder budgets are not size predictions. Keep file/track metadata reads out of editor drawing.
 - **Video cadence is not the shortest sample.** Idle heartbeats and final tails produce variable timing. `VideoFrameCadence` stores the intended interval in MP4's supported software metadata field and performs a bounded background timing inspection for unmarked files. Cache that interval during preparation and reuse it for preview, rendering and bitrate targets; preserve it through audio mixing and MP4 exports. Do not derive rendering FPS from a single minimum interval or the average across long idle gaps.
 - **GIF export streams.** Use `GIFExporter` with the processed timeline and an explicit output cadence. `GIFEncoder` consumes presentation timestamps and writes one ImageIO-encoded frame at a time, combining unchanged pixels into holds. Do not accumulate an animation in one ImageIO destination, decimate by guessed source FPS, or spool every frame into scratch PNGs.
-- **OCR goes through the service.** Call `VisionOCR.performTextRecognition` (or `performTextAndQRCodeRecognition`); never run an accurate `RecognizeTextRequest`/`VNRecognizeTextRequest` in the app process. On macOS 27 an accurate request can block forever, ignore `cancel()` and poison every later request in that process (FB25403069), and `RecognizeTextRequest.perform` blocks a Swift concurrency thread while it waits. `OCRServiceClient` gives the service `softTimeout` (25 s) before considering the in-process fast model (used only if its text looks real — it can't read CJK), lets the service keep running up to `hardDeadline` (90 s), prewarms the model 3 s after launch, so a cold model compile (44-66 s) can finish, and replaces the service after an error or an empty result the fast model contradicts. launchd won't relaunch a service younger than 10 s, so a replaced young service is skipped (fast model) until then. The service is unsandboxed (the release workflow fails if any `.xpc` carries a sandbox entitlement) and only decodes pixels it is sent. Files it shares with the app (`VisionOCR.swift`, `OCRServiceProtocol.swift`) must stay free of app state; it gets them through the `macshot` folder's membership exception for the `macshotOCR` target. `scripts/probe-ocr-service.sh` builds the real sandboxed app with `OCR_FAULT_INJECTION` and checks recovery from a hung, failing or silently empty service.
+- **OCR goes through the service.** Call `VisionOCR.performTextRecognition` (or `performTextAndQRCodeRecognition`); never run an accurate `RecognizeTextRequest`/`VNRecognizeTextRequest` in the app process. On macOS 27 an accurate request can block forever, ignore `cancel()` and poison every later request in that process (FB25403069), and `RecognizeTextRequest.perform` blocks a Swift concurrency thread while it waits. `OCRServiceClient` gives the service `softTimeout` (25 s) before considering the in-process fast model (used only if its text looks real — it can't read CJK), lets the service keep running up to `hardDeadline` (90 s), prewarms the model 3 s after launch, so a cold model compile (44-66 s) can finish, and replaces the service after an error or an empty result the fast model contradicts. launchd won't relaunch a service younger than 10 s, so a replaced young service is skipped (fast model) until then. The service is unsandboxed and only decodes pixels it is sent. Files it shares with the app (`VisionOCR.swift`, `OCRServiceProtocol.swift`) live in the `OCRShared` target and must stay free of app state.
 - **Keyboard shortcuts:** Character-based commands must go through `KeyboardShortcutMatcher`; do not compare raw letter key codes or read `charactersIgnoringModifiers` directly. The matcher follows the character produced by rearranged Latin layouts such as QWERTZ, AZERTY, and Dvorak, while falling back through the user's ASCII-capable layout for non-Latin input sources such as Russian or Arabic. Use `EditorCommandShortcutManager` for configurable Undo/Redo chords and `ToolShortcutManager` plus `KeyboardShortcutMatcher.toolCharacters(for:)` for single-key overlay tools. Raw `event.keyCode` checks are appropriate only for layout-independent non-character keys such as Escape, Return, Tab, Space, Delete, arrows, and function keys. Global Carbon hotkeys remain physical key-code bindings; translate them only for display with `KeyboardShortcutMatcher.currentLayoutCharacter(for:)`, and disable `NSMenuItem` automatic key-equivalent localization after applying an already-translated physical binding.
 - `autoreleasepool` for overlay teardown to prevent memory spikes
 - Extension files (`OverlayView+Feature.swift`) for self-contained feature code that accesses OverlayView state but is logically separate (recording overlays, window snapping, popovers)
-- **Light/dark mode:** Toolbar chrome (strips, options row, popovers, resolution box, recording HUDs, editor top bar, capture hint pills) is independent of the system appearance unless the user picks otherwise. The Settings > Appearance > "Toolbar appearance" choice is `HUDAppearance` (key `hudAppearance`): Dark (the default, also for a missing or unknown value), Light, or Follow System. Dark paints the stored theme colors (`ToolbarLayout.storedBgColor`/`storedIconColor`); Light, and Follow System while macOS is light, paint the fixed `lightBgColor`/`lightIconColor`. Chrome reads `ToolbarLayout.bgColor`/`iconColor`, which apply that choice; Settings color wells read the `stored*` values. `ToolbarLayout.appearance` is `.aqua` or `.darkAqua` from the brightness of the effective `bgColor` (so a custom light theme background also gets `.aqua`); `ToolOptionsRowView`, `PopoverHelper`, `ResolutionBoxView` and `ScrollCaptureHUDView` set it so system controls render readable text. Draw chrome text and icons with `ToolbarLayout.iconColor`, never hardcoded white, and use adaptive colors (`.labelColor`, `.secondaryLabelColor`) only inside a view whose appearance comes from `ToolbarLayout.appearance`. A hardcoded dark-palette detail that must stay exactly as it was in Dark switches on `ToolbarLayout.usesLightPalette`. Changes post `.toolbarColorsDidChange` (from Settings, and from `HUDSystemAppearanceObserver`, a KVO observer of `NSApp.effectiveAppearance`, when following the system); long-lived chrome observes it and repaints. Test new toolbar UI in Dark and Light, under both system appearances, and with a custom light theme background.
-- **Focus management:** macshot is an `LSUIElement` (menu bar app) that temporarily shows windows. All focus return is handled by `AppDelegate.returnFocusIfNeeded()` — one centralized method. Rules:
+- **Light/dark mode:** Toolbar chrome (strips, options row, popovers, resolution box, recording HUDs, editor top bar, capture hint pills) is independent of the system appearance unless the user picks otherwise. The choice is `HUDAppearance` (UserDefaults key `hudAppearance`, no Settings UI): Dark (the default, also for a missing or unknown value), Light, or Follow System. Dark paints the stored theme colors (`ToolbarLayout.storedBgColor`/`storedIconColor`); Light, and Follow System while macOS is light, paint the fixed `lightBgColor`/`lightIconColor`. Chrome reads `ToolbarLayout.bgColor`/`iconColor`, which apply that choice; Settings color wells read the `stored*` values. `ToolbarLayout.appearance` is `.aqua` or `.darkAqua` from the brightness of the effective `bgColor` (so a custom light theme background also gets `.aqua`); `ToolOptionsRowView`, `PopoverHelper` and `ResolutionBoxView` set it so system controls render readable text. Draw chrome text and icons with `ToolbarLayout.iconColor`, never hardcoded white, and use adaptive colors (`.labelColor`, `.secondaryLabelColor`) only inside a view whose appearance comes from `ToolbarLayout.appearance`. A hardcoded dark-palette detail that must stay exactly as it was in Dark switches on `ToolbarLayout.usesLightPalette`. Changes post `.toolbarColorsDidChange` (from Settings, and from `HUDSystemAppearanceObserver`, a KVO observer of `NSApp.effectiveAppearance`, when following the system); long-lived chrome observes it and repaints. Test new toolbar UI in Dark and Light, under both system appearances, and with a custom light theme background.
+- **Focus management:** FulinShot is an `LSUIElement` (menu bar app) that temporarily shows windows. All focus return is handled by `AppDelegate.returnFocusIfNeeded()` — one centralized method. Rules:
   - `previousApp` is captured in `startCapture()` before the overlay steals focus. Cleared after single use.
-  - `returnFocusIfNeeded()` checks for visible titled windows, switches to `.accessory` policy, activates `previousApp`. When `previousApp` is nil it activates the frontmost non-macshot app instead. It deliberately does **not** call `NSApp.hide(nil)`: that can suspend the Carbon event loop and break global hotkeys.
-  - `dismissOverlays(refocusPreviousApp: true)` (default) calls `returnFocusIfNeeded()`. Pass `false` only when macshot creates floating panels immediately after (pin, recording HUD).
-  - **Pattern for pin/OCR-window paths:** an overlay dismiss that creates a floating panel afterward should: (1) save `previousApp` locally, (2) `dismissOverlays(refocusPreviousApp: false)`, (3) create the panel, (4) manually `app.activate(options: .activateIgnoringOtherApps)` on the saved app. See `overlayDidRequestPin` and `overlayDidRequestUpload`. (This originally guarded against the `NSApp.hide(nil)` fallback, which no longer exists; the ordering still gives the panel a clean hand-off.)
+  - `returnFocusIfNeeded()` checks for visible titled windows, switches to `.accessory` policy, activates `previousApp`. When `previousApp` is nil it activates the frontmost non-FulinShot app instead. It deliberately does **not** call `NSApp.hide(nil)`: that can suspend the Carbon event loop and break global hotkeys.
+  - `dismissOverlays(refocusPreviousApp: true)` (default) calls `returnFocusIfNeeded()`. Pass `false` only when FulinShot creates floating panels immediately after (pin, recording HUD).
+  - **Pattern for pin/OCR-window paths:** an overlay dismiss that creates a floating panel afterward should: (1) save `previousApp` locally, (2) `dismissOverlays(refocusPreviousApp: false)`, (3) create the panel, (4) manually `app.activate(options: .activateIgnoringOtherApps)` on the saved app. See `overlayDidRequestPin`.
   - Every window close (editor, video editor, OCR, preferences) calls `returnFocusIfNeeded()` — never inline `setActivationPolicy`/`activate` directly.
-  - All floating panels (thumbnails, pins, toasts, HUD, overlays) must set `hidesOnDeactivate = false` so they survive app deactivation. Pin windows must use `orderFrontRegardless()` instead of `makeKeyAndOrderFront` to avoid activating macshot.
+  - All floating panels (thumbnails, pins, toasts, HUD, overlays) must set `hidesOnDeactivate = false` so they survive app deactivation. Pin windows must use `orderFrontRegardless()` instead of `makeKeyAndOrderFront` to avoid activating FulinShot.
   - `NSApp.activate(options: .activateIgnoringOtherApps)` is the only reliable way to switch focus to another app — plain `activate()` and `NSApp.deactivate()` do not reliably transfer focus on macOS 26.
   - `NSApp.hide(nil)` transfers focus but hides ALL windows and can suspend the Carbon event loop that global hotkeys depend on — don't reintroduce it.
