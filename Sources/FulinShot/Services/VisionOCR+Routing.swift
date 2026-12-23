@@ -26,7 +26,7 @@ extension VisionOCR {
     ) {
         final class Join: @unchecked Sendable {
             let lock = NSLock()
-            var text: ([OCRTextObservation], Error?)?
+            var text: ([OCRTextObservation], Error?, OCRRefinement?)?
             var qr: [QRCodePayload]?
             var done = false
         }
@@ -40,15 +40,23 @@ extension VisionOCR {
             let hasText = !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             // An error only matters when it left the user with nothing.
             let message = (hasText || !qr.isEmpty) ? nil : text.1?.localizedDescription
-            completionHandler(OCRScanResult(text: joined, qrCodes: qr, errorMessage: message))
+            completionHandler(OCRScanResult(text: joined, qrCodes: qr, errorMessage: message, refinement: text.2))
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let qr = detectQRCodes(cgImage: cgImage)
             join.lock.lock(); join.qr = qr; join.lock.unlock()
             finishIfDone()
         }
-        performTextRecognition(cgImage: cgImage) { observations, error in
-            join.lock.lock(); join.text = (observations, error); join.lock.unlock()
+        let refinement = OCRRefinement()
+        OCRServiceClient.shared.recognize(cgImage: cgImage, refined: { observations in
+            refinement.finish(observations.map { $0.map(\.text).joined(separator: "\n") })
+        }) { observations, error, route in
+            // A backup model answered and no accurate text will follow.
+            let backup = error == nil && route != .service && route != .inProcess
+            if backup && route != .quickBeforeAccurate { refinement.finish(nil) }
+            join.lock.lock()
+            join.text = (observations, error, backup ? refinement : nil)
+            join.lock.unlock()
             finishIfDone()
         }
     }

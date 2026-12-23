@@ -19,6 +19,10 @@ class OCRResultController: NSObject {
     private var missingPack: TranslationService.LanguagePair?
     private var autoTranslate: Bool
     private var translationGeneration = 0
+    private var isTranslating = false
+    /// Pasteboard state right after this window put a translation there.
+    private var translationChangeCount: Int?
+    private var isRefining = false
 
     private var hasText: Bool { !originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -28,14 +32,79 @@ class OCRResultController: NSObject {
 
     /// `errorMessage` is why recognition failed (as opposed to finding no
     /// text). `autoTranslate` translates as soon as the window opens and puts
-    /// the translation on the clipboard.
+    /// the translation on the clipboard. `refinement` delivers the accurate
+    /// text when `text` came from the quick model.
     init(text: String, image: NSImage?, qrCodes: [QRCodePayload] = [],
-         errorMessage: String? = nil, autoTranslate: Bool = false) {
+         errorMessage: String? = nil, autoTranslate: Bool = false, refinement: OCRRefinement? = nil) {
         self.originalText = text
         self.qrCodes = qrCodes
         self.autoTranslate = autoTranslate
         super.init()
         buildWindow(text: text, image: image, qrCodes: qrCodes, errorMessage: errorMessage)
+        if let refinement {
+            isRefining = true
+            showIdleStatus("")
+            refinement.onFinish { [weak self] text in self?.finishRefining(text) }
+        }
+    }
+
+    /// Copies recognized text. If it came from the quick model, the accurate
+    /// text takes its place, unless something else was copied in between.
+    static func copyToPasteboard(_ result: OCRScanResult) {
+        let pasteboard = NSPasteboard.general
+        if !result.copyText.isEmpty {
+            pasteboard.clearContents()
+            pasteboard.setString(result.copyText, forType: .string)
+        }
+        let changeCount = pasteboard.changeCount
+        result.refinement?.onFinish { text in
+            guard let text, text != result.copyText,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  pasteboard.changeCount == changeCount else { return }
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+    }
+
+    /// Swaps in the accurate text. An edited original is left alone.
+    private func finishRefining(_ text: String?) {
+        isRefining = false
+        guard window != nil, let textView else { return }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if !isTranslating && translatedText == nil {
+                showIdleStatus(hasText ? L("Quick read: Vietnamese accents may be missing") : "")
+            }
+            return
+        }
+        let shown = hasText ? originalText : L("(No text detected in the selected area)")
+        guard text != originalText, textView.string == shown else {
+            if !isTranslating && translatedText == nil { showIdleStatus("") }
+            return
+        }
+        let wasAllSelected = textView.selectedRange().length == (textView.string as NSString).length
+        originalText = text
+        textView.string = text
+        textView.textColor = .labelColor
+        textView.discardUndoHistory()
+        if wasAllSelected { textView.selectAll(nil) }
+        translateButton?.isEnabled = true
+        if isTranslating || translatedText != nil {
+            startTranslation(copyResult: isTranslating
+                || translationChangeCount == NSPasteboard.general.changeCount)
+        } else if autoTranslate {
+            startTranslation()
+        } else {
+            showIdleStatus("")
+        }
+    }
+
+    /// Header status while no translation is running.
+    private func showIdleStatus(_ message: String) {
+        let refining = OCRServiceClient.diskIsNearlyFull
+            ? L("Quick read. Disk almost full: the accurate text takes minutes")
+            : L("Quick read. Checking accuracy…")
+        setBusy(isRefining, message: isRefining ? refining : message)
+        translateButton?.isEnabled = hasText
     }
 
     // MARK: - Build
@@ -461,16 +530,18 @@ class OCRResultController: NSObject {
     /// Source language is detected; Chinese, Vietnamese and anything else that
     /// isn't English goes to English, English goes to Simplified Chinese. The
     /// result is shown under the original and copied to the clipboard.
-    private func startTranslation() {
+    private func startTranslation(copyResult: Bool = true) {
         let source = textView?.string ?? originalText
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         translationGeneration += 1
         let generation = translationGeneration
         installButton?.isHidden = true
+        isTranslating = true
         setBusy(true, message: L("Translating…"))
 
         TranslationService.translateAuto(source) { [weak self] result in
             guard let self, self.translationGeneration == generation, self.window != nil else { return }
+            self.isTranslating = false
             switch result {
             case .failure(let error):
                 self.setBusy(false, message: String(format: L("Translation failed: %@"), error.localizedDescription))
@@ -483,8 +554,11 @@ class OCRResultController: NSObject {
                 (self.translationBlock?.superview as? TextBlocksHost)?.relayout()
                 self.setBusy(false, message: outcome.engine.rawValue)
                 self.updateCopyButton()
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(outcome.text, forType: .string)
+                if copyResult {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(outcome.text, forType: .string)
+                    self.translationChangeCount = NSPasteboard.general.changeCount
+                }
                 if let missing = outcome.missingPack {
                     self.missingPack = missing
                     self.statusLabel?.stringValue = String(

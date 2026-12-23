@@ -16,17 +16,51 @@ package struct QRCodePayload: Equatable, Sendable {
     }
 }
 
+/// Delivers the accurate text after a quick answer was already shown. Finishes
+/// once: with the text, or with nil when the accurate model never answered.
+package final class OCRRefinement: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outcome: String??
+    private var handlers: [(String?) -> Void] = []
+
+    package init() {}
+
+    /// Runs `handler` on the main queue, also when the outcome is already in.
+    package func onFinish(_ handler: @escaping (String?) -> Void) {
+        lock.lock()
+        let known = outcome
+        if known == nil { handlers.append(handler) }
+        lock.unlock()
+        if let known { DispatchQueue.main.async { handler(known) } }
+    }
+
+    package func finish(_ text: String?) {
+        lock.lock()
+        guard outcome == nil else { lock.unlock(); return }
+        outcome = .some(text)
+        let callbacks = handlers
+        handlers = []
+        lock.unlock()
+        for callback in callbacks { DispatchQueue.main.async { callback(text) } }
+    }
+}
+
 package struct OCRScanResult: Sendable {
     package let text: String
     package let qrCodes: [QRCodePayload]
     /// Why recognition produced nothing (hard deadline, engine unavailable),
     /// as opposed to "there is no text in the image". Shown to the user.
     package let errorMessage: String?
+    /// Set when `text` came from the quick model: it can lack Vietnamese tone
+    /// marks, and the accurate text follows here.
+    package let refinement: OCRRefinement?
 
-    package init(text: String, qrCodes: [QRCodePayload], errorMessage: String? = nil) {
+    package init(text: String, qrCodes: [QRCodePayload], errorMessage: String? = nil,
+                 refinement: OCRRefinement? = nil) {
         self.text = text
         self.qrCodes = qrCodes
         self.errorMessage = errorMessage
+        self.refinement = refinement
     }
 
     package var copyText: String {
@@ -58,9 +92,10 @@ package enum VisionOCR {
         cgImage: CGImage,
         recognitionLevel: VNRequestTextRecognitionLevel,
         preferredLanguages: [String] = userLanguages(),
+        priority: TaskPriority = .userInitiated,
         completion: @escaping (Result<[OCRTextObservation], Error>) -> Void
     ) -> () -> Void {
-        let task = Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: priority) {
             do {
                 var request = RecognizeTextRequest()
                 request.recognitionLevel = recognitionLevel == .accurate ? .accurate : .fast
@@ -93,23 +128,30 @@ package enum VisionOCR {
         return { task.cancel() }
     }
 
+    /// The previous accurate model: compiles in about 2 s instead of a minute.
+    package nonisolated static let quickRevision = 2  // VNRecognizeTextRequestRevision2, deprecated by name only
+
     /// Synchronous legacy-API recognition on the calling thread. The app's
     /// fast fallback uses it on its own serial queue, so a slow request never
     /// occupies a Swift concurrency thread.
     package nonisolated static func recognizeWithLegacyAPI(
         cgImage: CGImage,
         recognitionLevel: VNRequestTextRecognitionLevel,
+        revision: Int? = nil,
         preferredLanguages: [String]
     ) -> Result<[OCRTextObservation], Error> {
-        performLegacy(makeLegacyRequest(recognitionLevel: recognitionLevel, preferredLanguages: preferredLanguages),
+        performLegacy(makeLegacyRequest(recognitionLevel: recognitionLevel, revision: revision,
+                                        preferredLanguages: preferredLanguages),
                       cgImage: cgImage)
     }
 
     nonisolated private static func makeLegacyRequest(
         recognitionLevel: VNRequestTextRecognitionLevel,
+        revision: Int?,
         preferredLanguages: [String]
     ) -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
+        if let revision { request.revision = revision }
         request.recognitionLevel = recognitionLevel
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true

@@ -34,6 +34,7 @@ keep LICENSE intact. Native macOS screenshot / annotation / recording menu-bar a
 - Menu bar dropdown: Capture Area, Capture OCR, Record Area, Recent Captures, Settings, Quit.
 - OCR languages: `VisionOCR.recognitionLanguageIdentifiers` (zh-Hans, zh-Hant, vi, en). Translate: Apple on-device
   (`TranslationService`), non-English → English, English → Simplified Chinese; Google fallback if a pack is missing.
+- OCR must never make the owner wait: quick answer first, accurate text swapped in after.
 - Never accept the Latin-only fast OCR fallback when zh/vi are in the language list (mixed screens).
 - Lean annotate toolbar: select, pencil, arrow, rect, ellipse, text, number, censor, stamp, eyedropper.
   Hidden: line, marker, highlight/spotlight, loupe, measure, invert colors, Share.

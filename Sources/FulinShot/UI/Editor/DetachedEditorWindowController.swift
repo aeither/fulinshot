@@ -733,14 +733,12 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
                     let shouldCopy = ocrAction == 0 || ocrAction == 2
                     let shouldShowWindow = ocrAction == 0 || ocrAction == 1
 
-                    if shouldCopy && !result.copyText.isEmpty {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(result.copyText, forType: .string)
-                    }
+                    if shouldCopy { OCRResultController.copyToPasteboard(result) }
                     if shouldShowWindow {
                         self.ocrController?.close()
                         let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
-                                                      errorMessage: result.errorMessage, autoTranslate: translate)
+                                                      errorMessage: result.errorMessage, autoTranslate: translate,
+                                                      refinement: result.refinement)
                         ocr.onClose = { [weak self, weak ocr] in
                             if self?.ocrController === ocr { self?.ocrController = nil }
                         }

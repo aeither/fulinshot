@@ -294,11 +294,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Bench.lm("signal_handlers")
         #endif
 
-        // Load the accurate OCR model immediately. A cold compile takes up to a
-        // minute on macOS 27; waiting 3s before prewarm just burns that budget
-        // on the first real OCR if the user acts quickly after launch.
+        // Compile the OCR models ahead of the first read.
         DispatchQueue.global(qos: .userInitiated).async {
-            OCRServiceClient.shared.prewarm()
+            OCRServiceClient.shared.prepareModels()
         }
 
         // Offer to move to /Applications if running from a DMG or translocated path
@@ -2248,15 +2246,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     let shouldCopy = ocrAction == 0 || ocrAction == 2
                     let shouldShowWindow = ocrAction == 0 || ocrAction == 1
 
-                    if shouldCopy && !result.copyText.isEmpty {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(result.copyText, forType: .string)
-                    }
+                    if shouldCopy { OCRResultController.copyToPasteboard(result) }
 
                     if shouldShowWindow {
                         self.ocrController?.close()
                         let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
-                                                      errorMessage: result.errorMessage)
+                                                      errorMessage: result.errorMessage, refinement: result.refinement)
                         // Drop our reference when the window closes (incl. red-X),
                         // but only if it's still this controller (a newer OCR run
                         // may have replaced it).
@@ -2784,16 +2779,14 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         let shouldShowWindow = ocrAction == 0 || ocrAction == 1
         dismissOverlays(refocusPreviousApp: !shouldShowWindow)
 
-        if shouldCopy && !result.copyText.isEmpty {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(result.copyText, forType: .string)
-        }
+        if shouldCopy { OCRResultController.copyToPasteboard(result) }
 
         if shouldShowWindow {
             ocrController?.close()
             let ocr = OCRResultController(text: result.text, image: image, qrCodes: result.qrCodes,
                                           errorMessage: result.errorMessage,
-                                          autoTranslate: controller.ocrWantsTranslation)
+                                          autoTranslate: controller.ocrWantsTranslation,
+                                          refinement: result.refinement)
             ocr.onClose = { [weak self, weak ocr] in
                 if self?.ocrController === ocr { self?.ocrController = nil }
             }

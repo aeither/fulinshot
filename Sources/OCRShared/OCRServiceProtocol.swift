@@ -29,11 +29,18 @@ package nonisolated struct OCRServiceRequest: Codable, Sendable {
     /// The service ends itself if one request runs longer than this. Long
     /// enough for a cold model compile (44-66 s observed on macOS 27).
     package var hardDeadline: TimeInterval
+    /// Use Vision's previous accurate model (see `QuickOCRClient`).
+    package var quickModel: Bool
+    /// Run at background priority. The system then compiles a missing model in
+    /// a separate compiler, and a quick model that needs compiling at the same
+    /// time doesn't queue behind it (45 s measured).
+    package var background: Bool
     /// Fault injection, honored only in builds with OCR_FAULT_INJECTION.
     package var debugBehavior: String?
 
     package init(width: Int, height: Int, bytesPerRow: Int, accurate: Bool, preferredLanguages: [String],
-                 includeCharacterBoxes: Bool, hardDeadline: TimeInterval, debugBehavior: String? = nil) {
+                 includeCharacterBoxes: Bool, hardDeadline: TimeInterval,
+                 quickModel: Bool = false, background: Bool = false, debugBehavior: String? = nil) {
         self.width = width
         self.height = height
         self.bytesPerRow = bytesPerRow
@@ -41,6 +48,8 @@ package nonisolated struct OCRServiceRequest: Codable, Sendable {
         self.preferredLanguages = preferredLanguages
         self.includeCharacterBoxes = includeCharacterBoxes
         self.hardDeadline = hardDeadline
+        self.quickModel = quickModel
+        self.background = background
         self.debugBehavior = debugBehavior
     }
 }
@@ -64,6 +73,25 @@ package nonisolated struct OCRServiceResponse: Codable, Sendable {
     package var lines: [OCRServiceLine]
 
     package init(lines: [OCRServiceLine]) { self.lines = lines }
+
+    package init(_ observations: [OCRTextObservation], includeCharacterBoxes: Bool) {
+        lines = observations.map { observation in
+            OCRServiceLine(
+                text: observation.text,
+                boundingBox: observation.boundingBox,
+                characterBoxes: includeCharacterBoxes
+                    ? OCRCharacterBoxes.compute(text: observation.text) { observation.boundingBox(for: $0) }
+                    : [])
+        }
+    }
+
+    package var observations: [OCRTextObservation] {
+        lines.map { line in
+            OCRTextObservation(text: line.text, boundingBox: line.boundingBox, substringBounds: { range in
+                OCRCharacterBoxes.union(text: line.text, boxes: line.characterBoxes, range: range)
+            })
+        }
+    }
 }
 
 package nonisolated enum OCRServicePixels {

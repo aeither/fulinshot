@@ -41,6 +41,7 @@ Sources/FulinShot/
 │   ├── TranslationService.swift        # Apple on-device translation, Google fallback
 │   ├── VisionOCR+Routing.swift         # App-only OCR entry points: performTextRecognition → OCRServiceClient
 │   ├── OCRServiceClient.swift          # Sends OCR to fulinshotOCR.xpc; timeouts, fast fallback, service replacement
+│   ├── QuickOCRClient.swift            # Quick OCR (Vision revision 2) in fulinshotOCRQuick.xpc, answers first
 │   ├── HotkeyManager.swift            # Global keyboard shortcut (Carbon RegisterEventHotKey)
 │   ├── KeyboardShortcutMatcher.swift   # Layout-aware character matching for shortcuts
 │   ├── ToolShortcutManager.swift       # Single-key overlay tool shortcuts
@@ -244,6 +245,6 @@ The video editor is built around `VideoEditorDocument` (one `VideoProject`: time
 ### Threading Model
 - **Capture:** Displays are captured one at a time, the one under the pointer first (on macOS 26 `replayd` serializes concurrent screenshot requests and charges far more per queued request). Each display's overlay is shown as soon as its capture lands; keyboard focus stays on the display with a selection, else the one under the pointer, and a partial failure falls back only for the displays not yet shown.
 - **Recording:** SCStream output on background thread, main actor for state updates
-- **OCR:** Accurate recognition runs in the `fulinshotOCR` XPC service, one request at a time; the fast fallback runs in-process on a serial GCD queue. Results to main
+- **OCR:** A quick read runs first in `fulinshotOCRQuick.xpc`; accurate recognition runs in the `fulinshotOCR` XPC service, one request at a time; the fast fallback runs in-process on a serial GCD queue. Results to main
 - **GIF:** Frame encoding on background thread
 - **UI:** All drawing, state changes, and user interaction on main thread

@@ -83,7 +83,13 @@ else
   echo "  (identity '$SIGN_IDENTITY' not found — ad-hoc signing)"
   ID="-"
 fi
+# The quick OCR service is the same binary under its own bundle ID, so it runs
+# as a separate process next to the accurate one (see QuickOCRClient.swift).
+QUICK_XPC="$APP/Contents/XPCServices/fulinshotOCRQuick.xpc"
+cp -R "$XPC" "$QUICK_XPC"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID.ocr-quick" "$QUICK_XPC/Contents/Info.plist"
 codesign --force --options runtime --sign "$ID" "$XPC"
+codesign --force --options runtime --sign "$ID" "$QUICK_XPC"
 codesign --force --options runtime --sign "$ID" \
   --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict "$APP"
