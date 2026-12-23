@@ -572,7 +572,7 @@ class ColorPickerView: NSView, NSTextFieldDelegate {
         editor.insertionPointColor = hexField.textColor ?? .white
         // A seven-character code needs no undo history, and the popover's
         // field editor must not leave undo actions behind once it's gone
-        // (see "transient NSTextView undo ownership" in CLAUDE.md).
+        // (see "transient NSTextView undo ownership" in docs/architecture.md).
         editor.allowsUndo = false
     }
 

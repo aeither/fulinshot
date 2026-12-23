@@ -8,4 +8,4 @@ Licensed under GPL-3.0 (see `LICENSE`).
 scripts/build.sh --install   # build, sign, install to /Applications and launch
 ```
 
-Requires the Swift toolchain (Command Line Tools is enough; full Xcode is not needed). See `CLAUDE.md` for architecture notes.
+Requires the Swift toolchain (Command Line Tools is enough; full Xcode is not needed). See `docs/architecture.md` for architecture notes.

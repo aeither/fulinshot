@@ -14,7 +14,7 @@ private class SettingsWindow: NSWindow {
 }
 
 /// One small page. FulinShot is configured by changing code, not by toggles:
-/// everything not listed here is a hardcoded default (see CLAUDE.md "Opinionated defaults").
+/// everything not listed here is a hardcoded default (see AGENTS.md "Opinionated defaults").
 class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     static let shortcutSlots = HotkeyManager.activeSlots
